@@ -27,6 +27,25 @@ gsim --help
 
 `python -m gsim` works the same as `gsim`.
 
+## GUI
+
+A browser GUI for exploring one system at a time: set the stack, field and
+disorder in the sidebar, compute any plot, download it as PNG or PDF along
+with the config that made it. Configs saved from the GUI run unchanged with
+`gsim run`.
+
+```bash
+uv sync --extra gui     # or: uv tool install '.[gui]'
+gsim gui
+```
+
+It serves on localhost only and sends no usage statistics; extra arguments go
+to `streamlit run`, e.g. `gsim gui --server.port 8600`.
+
+Sweeps are computed in parallel worker processes, half the CPUs by default.
+Set `GSIM_WORKERS` to change that, e.g. `GSIM_WORKERS=1 gsim gui` to compute
+in one process.
+
 ## Develop
 
 ```bash

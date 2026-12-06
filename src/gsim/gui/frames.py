@@ -1,0 +1,176 @@
+"""Compute the frames of a B_x sweep in parallel, with a shared cache.
+
+Each frame is independent, so frames go to a pool of worker processes.
+Processes rather than threads: most of a frame's time is matplotlib drawing
+the PNG, which holds the GIL, so threads would take turns instead of
+running together. The pool is created once and reused, since starting
+workers (importing numpy, scipy and matplotlib) costs about as much as a
+short sweep.
+
+Nothing here imports Streamlit, so it can be tested on its own.
+"""
+
+import contextlib
+import io
+import os
+import sys
+import threading
+import time
+import types
+from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
+
+from gsim.config import Config, dumps, parse_config
+from gsim.gui.model import Frame, Rendered, frame_config, frame_fields, render
+
+Progress = Callable[[int, int, str], None]
+
+
+def default_workers() -> int:
+    """
+    GSIM_WORKERS if set, else half the CPUs this process may use (at least
+    1). Half, because rendering gains little from hyperthreads and the
+    browser and server still need a core.
+    """
+    if env := os.environ.get("GSIM_WORKERS"):
+        return max(1, int(env))
+    return max(1, (os.process_cpu_count() or 2) // 2)
+
+
+def render_job(toml: str, name: str) -> Rendered:
+    """One frame, in a worker. Takes TOML so the job pickles cheaply."""
+    with contextlib.redirect_stdout(io.StringIO()):  # silence progress bars
+        return render(parse_config(toml), name)
+
+
+def _warm_up() -> None:
+    """Hold a worker briefly, so the pool starts the next one."""
+    time.sleep(0.2)
+
+
+class Workers:
+    """
+    A process pool that remembers whether it broke. A worker killed
+    mid-job (e.g. out of memory) breaks the whole pool; the caller then
+    finishes in this process and should replace the pool.
+    """
+
+    def __init__(self, workers: int | None = None):
+        self.workers = workers or default_workers()
+        self.pool = ProcessPoolExecutor(self.workers)
+        self.broken = False
+        self._start_all()
+
+    def _start_all(self) -> None:
+        """
+        Start every worker now, while __main__ is a blank module.
+
+        A new worker process imports the parent's __main__ before taking
+        jobs. Under Streamlit, __main__ is the page script, so each worker
+        would run the whole GUI page on startup. The pool starts workers
+        only as jobs arrive, so this submits one short job per worker, each
+        long enough that no worker is free to take the next, which makes
+        the pool start them all. With every worker running the pool never
+        starts another, so later jobs never import __main__. It also moves
+        the cost of importing numpy and matplotlib off the first sweep.
+        """
+        main = sys.modules["__main__"]
+        sys.modules["__main__"] = types.ModuleType("__main__")
+        try:
+            jobs = [self.pool.submit(_warm_up) for _ in range(self.workers)]
+        finally:
+            sys.modules["__main__"] = main
+        for job in jobs:
+            job.result()
+
+    def shutdown(self) -> None:
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+class FrameCache:
+    """
+    Least-recently-used map from (single-field config, calculation) to its
+    rendered frame. Thread-safe, so one instance can serve every browser
+    session of the GUI.
+    """
+
+    def __init__(self, max_entries: int = 512):
+        self.max_entries = max_entries
+        self._items: OrderedDict[tuple[str, str], Rendered] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple[str, str]) -> Rendered | None:
+        with self._lock:
+            if key in self._items:
+                self._items.move_to_end(key)
+                return self._items[key]
+            return None
+
+    def put(self, key: tuple[str, str], value: Rendered) -> None:
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_entries:
+                self._items.popitem(last=False)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
+def render_frames(
+    cfg: Config,
+    name: str,
+    workers: Workers | None = None,
+    cache: FrameCache | None = None,
+    progress: Progress | None = None,
+) -> list[Frame]:
+    """
+    Compute and render one calculation at every frame field of cfg.
+
+    Args:
+        workers: Pool to spread frames over. None, or a single frame left
+            to do, runs in this process.
+        cache: Frames already computed are taken from here and new ones
+            stored. None for runs that must not be reused, e.g. random
+            disorder without a fixed seed.
+        progress: Called as progress(done, total, label) as frames finish,
+            first with done=0.
+    Returns:
+        Frames in increasing B_x, whatever order they finished in.
+    """
+    fields_ = frame_fields(cfg)
+    tomls = [dumps(frame_config(cfg, bx)) for bx, _ in fields_]
+    results: dict[int, Rendered] = {}
+    for i, toml in enumerate(tomls):
+        if cache is not None and (hit := cache.get((toml, name))) is not None:
+            results[i] = hit
+
+    total = len(fields_)
+    todo = [i for i in range(total) if i not in results]
+
+    def done(i: int, rendered: Rendered) -> None:
+        results[i] = rendered
+        if cache is not None:
+            cache.put((tomls[i], name), rendered)
+        if progress is not None:
+            progress(len(results), total, fields_[i][1])
+
+    if progress is not None:
+        progress(len(results), total, fields_[todo[0]][1] if todo else "")
+
+    if workers is not None and not workers.broken and len(todo) > 1:
+        try:
+            futures = {workers.pool.submit(render_job, tomls[i], name): i for i in todo}
+            for future in as_completed(futures):
+                done(futures[future], future.result())
+        except BrokenProcessPool:
+            workers.broken = True
+    for i in todo:  # anything left: no pool, one frame, or a broken pool
+        if i not in results:
+            done(i, render(parse_config(tomls[i]), name))
+
+    return [
+        Frame(bx, label, results[i], tomls[i]) for i, (bx, label) in enumerate(fields_)
+    ]

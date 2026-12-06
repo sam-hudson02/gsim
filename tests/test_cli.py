@@ -166,3 +166,9 @@ def test_version():
     result = CliRunner().invoke(cli, ["--version"])
     assert result.exit_code == 0
     assert "0.1.0" in result.output
+
+
+def test_gui_help():
+    result = CliRunner().invoke(cli, ["gui", "--help"])
+    assert result.exit_code == 0
+    assert "streamlit run" in result.output
