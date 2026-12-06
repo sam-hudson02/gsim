@@ -2,7 +2,10 @@
 
 import pytest
 
-from gsim.config import ConfigError, build_config, parse_config
+import numpy as np
+
+from gsim.config import ConfigError, build_config, dumps, parse_config
+from gsim.results import BandStructure
 from gsim.gui import APP, frames, model
 
 pytest.importorskip("streamlit")
@@ -61,12 +64,13 @@ def test_thresholds_single_layer():
     assert set(t.values()) == {None}
 
 
-def test_render_gives_png_pdf_and_cli_file_name():
+def test_frame_gives_png_pdf_and_cli_file_name():
     cfg = build_config({"hamiltonian": {"n": 4, "mag": [10, 0]}, "band_structure": {"samples": 5}})
-    r = model.render(cfg, "band_structure", dpi=20)
-    assert r.png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert model.render_pdf(cfg, "band_structure")[:5] == b"%PDF-"
-    assert r.stem == "band_structure_Bx10.00_no_disorder"
+    result = model.calculate(cfg, "band_structure")
+    frame = model.make_frame(10.0, "10.00 T", result, dumps(cfg), "band_structure")
+    assert model.figure_bytes(frame, "band_structure", "png", dpi=20)[:8] == b"\x89PNG\r\n\x1a\n"
+    assert model.figure_bytes(frame, "band_structure", "pdf")[:5] == b"%PDF-"
+    assert frame.stem == "band_structure_Bx10.00_no_disorder"
 
 
 # --- page -----------------------------------------------------------------------
@@ -85,7 +89,7 @@ def test_compute_shows_plot_and_downloads():
     assert not at.exception
     frames, used = at.session_state["result.band_structure"]
     assert len(frames) == 1
-    assert frames[0].rendered.png.startswith(b"\x89PNG")
+    assert isinstance(frames[0].result, BandStructure)
     assert not at.select_slider  # one field, nothing to pan
     assert parse_config(used).hamiltonian.n == 4
 
@@ -174,7 +178,8 @@ def test_every_tab_computes(name):
     button(at, f"run.{name}").click().run()
     assert not at.exception, at.exception
     frames, _ = at.session_state[f"result.{name}"]
-    assert frames[0].rendered.png.startswith(b"\x89PNG")
+    assert frames[0].result is not None
+    assert at.get("plotly_chart")
 
 
 # --- sweeps ---------------------------------------------------------------------
@@ -250,16 +255,16 @@ def small_sweep(steps=3):
     return cfg
 
 
-def test_render_frames_one_per_field_with_progress():
+def test_compute_frames_one_per_field_with_progress():
     calls = []
-    result = frames.render_frames(
+    result = frames.compute_frames(
         small_sweep(), "band_structure", progress=lambda d, t, label: calls.append((d, t)),
     )
     assert [f.bx for f in result] == [0.0, 20.0, 40.0]
     assert calls == [(0, 3), (1, 3), (2, 3), (3, 3)]
-    assert result[1].rendered.stem == "band_structure_Bx20.00_no_disorder"
+    assert result[1].stem == "band_structure_Bx20.00_no_disorder"
     assert parse_config(result[1].toml).hamiltonian.mag == (20.0, 0.0)
-    assert len({f.rendered.png for f in result}) == 3
+    assert len({f.result.info.bx for f in result}) == 3
 
 
 @pytest.fixture(scope="module")
@@ -269,33 +274,35 @@ def pool():
     workers.shutdown()
 
 
-def test_render_frames_in_parallel_matches_serial(pool):
-    serial = frames.render_frames(small_sweep(), "band_structure")
-    parallel = frames.render_frames(small_sweep(), "band_structure", workers=pool)
+def test_compute_frames_in_parallel_matches_serial(pool):
+    serial = frames.compute_frames(small_sweep(), "band_structure")
+    parallel = frames.compute_frames(small_sweep(), "band_structure", workers=pool)
     assert [f.bx for f in parallel] == [f.bx for f in serial]
     assert [f.toml for f in parallel] == [f.toml for f in serial]
-    assert [f.rendered.stem for f in parallel] == [f.rendered.stem for f in serial]
+    assert [f.stem for f in parallel] == [f.stem for f in serial]
+    for a, b in zip(parallel, serial):
+        np.testing.assert_allclose(a.result.energies, b.result.energies)
     assert not pool.broken
 
 
-def test_render_frames_reuses_cache():
+def test_compute_frames_reuses_cache():
     cache = frames.FrameCache()
-    first = frames.render_frames(small_sweep(2), "band_structure", cache=cache)
+    first = frames.compute_frames(small_sweep(2), "band_structure", cache=cache)
     assert len(cache) == 2
     calls = []
-    wider = frames.render_frames(
+    wider = frames.compute_frames(
         small_sweep(3), "band_structure", cache=cache,
         progress=lambda d, t, label: calls.append(d),
     )
     # 0 and 40 T are cached from the first sweep; only 20 T is new.
     assert calls == [2, 3]
-    assert wider[0].rendered is first[0].rendered
+    assert wider[0].result is first[0].result
     assert len(cache) == 3
 
 
 def test_frame_cache_evicts_least_recently_used():
     cache = frames.FrameCache(max_entries=2)
-    a, b, c = (model.Rendered(png=bytes([i]), stem=str(i)) for i in range(3))
+    a, b, c = (object() for _ in range(3))
     cache.put(("a", "x"), a)
     cache.put(("b", "x"), b)
     cache.get(("a", "x"))
@@ -316,7 +323,7 @@ def test_broken_pool_falls_back_to_this_process():
                 raise BrokenProcessPool("worker died")
 
     workers = Broken()
-    result = frames.render_frames(small_sweep(), "band_structure", workers=workers)
+    result = frames.compute_frames(small_sweep(), "band_structure", workers=workers)
     assert len(result) == 3
     assert workers.broken
 
@@ -332,9 +339,10 @@ def test_frames_zip_holds_every_frame_and_config():
     import io
     import zipfile
 
-    result = frames.render_frames(small_sweep(2), "band_structure")
-    names = zipfile.ZipFile(io.BytesIO(model.frames_zip(result, "x = 1\n"))).namelist()
-    assert sorted(names) == sorted([f"{f.rendered.stem}.png" for f in result] + ["config.toml"])
+    result = frames.compute_frames(small_sweep(2), "band_structure")
+    data = model.frames_zip(result, "band_structure", "x = 1\n", dpi=20)
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert sorted(names) == sorted([f"{f.stem}.png" for f in result] + ["config.toml"])
 
 
 @pytest.fixture(autouse=True)
@@ -342,7 +350,9 @@ def few_workers(monkeypatch):
     monkeypatch.setenv("GSIM_WORKERS", "2")
 
 
-def test_page_sweep_computes_frames_and_slider_pans():
+def test_page_sweep_shows_one_animated_chart_and_picks_download_field():
+    import json
+
     state = sweep_state(**{"sweep.steps": 3, "band_structure.samples": 4})
     at = app(**{k: v for k, v in state.items() if not k.startswith("dos.")})
     assert not at.number_input(key="sweep.start").disabled
@@ -351,9 +361,13 @@ def test_page_sweep_computes_frames_and_slider_pans():
     frames, used = at.session_state["result.band_structure"]
     assert [f.bx for f in frames] == [0.0, 20.0, 40.0]
     assert parse_config(used).sweep.bx == [0.0, 20.0, 40.0]
-    slider = at.select_slider(key="frame.band_structure")
-    assert slider.value == 0
-    slider.set_value(2).run()
+    spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+    assert len(spec["frames"]) == 3
+    assert [s["label"] for s in spec["layout"]["sliders"][0]["steps"]] == [
+        "0.00 T", "20.00 T", "40.00 T",
+    ]
+    pick = at.selectbox(key="frame.band_structure")
+    pick.set_value(2).run()
     assert not at.exception
     assert at.session_state["frame.band_structure"] == 2
 
@@ -406,7 +420,7 @@ def test_workers_start_without_running_main(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "__main__", fake)
     workers = frames.Workers(2)
     try:
-        assert len(frames.render_frames(small_sweep(), "band_structure", workers=workers)) == 3
+        assert len(frames.compute_frames(small_sweep(), "band_structure", workers=workers)) == 3
     finally:
         workers.shutdown()
     assert not workers.broken
@@ -446,7 +460,7 @@ def test_ldos_field_is_one_frame_even_in_a_sweep(pool):
         sweep_state(**{"sweep.steps": 3, **LDOS_SMALL}), ["ldos_field"]
     )
     calls = []
-    result = frames.render_frames(
+    result = frames.compute_frames(
         cfg, "ldos_field", workers=pool, progress=lambda d, t, text: calls.append(text)
     )
     assert len(result) == 1
@@ -458,7 +472,7 @@ def test_ldos_fault_sweep_gives_one_map_per_field():
         sweep_state(**{"sweep.steps": 2, **LDOS_SMALL, "ldos_fault.layers": "1"}),
         ["ldos_fault"],
     )
-    result = frames.render_frames(cfg, "ldos_fault")
+    result = frames.compute_frames(cfg, "ldos_fault")
     assert [f.bx for f in result] == [0.0, 40.0]
 
 

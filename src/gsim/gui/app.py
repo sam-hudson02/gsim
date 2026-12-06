@@ -14,7 +14,7 @@ import streamlit as st
 
 from gsim import runner
 from gsim.config import Config, ConfigError, dumps, parse_config
-from gsim.gui import frames, model
+from gsim.gui import charts, frames, model
 
 st.set_page_config(page_title="gsim", layout="wide")
 
@@ -46,7 +46,7 @@ def build(names=()) -> Config:
 
 @st.cache_resource
 def frame_cache() -> frames.FrameCache:
-    """Rendered frames, shared by every session: one per (field, settings)."""
+    """Computed results, shared by every session: one per (field, settings)."""
     return frames.FrameCache(max_entries=512)
 
 
@@ -71,7 +71,7 @@ def compute(cfg: Config, name: str, bar) -> list[model.Frame]:
         bar.progress(done / total, text=text)
 
     pool = workers()
-    result = frames.render_frames(cfg, name, pool, cache, progress)
+    result = frames.compute_frames(cfg, name, pool, cache, progress)
     if pool.broken:  # a worker died; start a fresh pool next time
         pool.shutdown()
         workers.clear()
@@ -286,50 +286,125 @@ def tab_controls(name: str) -> None:
             )
 
 
+# Plotly toolbar: keep zoom, pan, reset and the image export; drop the logo.
+CHART_CONFIG = {
+    "displaylogo": False,
+    "scrollZoom": True,
+    "toImageButtonOptions": {"format": "png", "scale": 2},
+}
+
+
 @st.fragment
 def show_result(name: str) -> None:
     """
-    The computed frames for one tab, with a slider over B_x when there are
-    several. A fragment, so moving the slider redraws only this part.
+    The computed frames for one tab as an interactive chart. A sweep becomes
+    one chart with Plotly's own slider, which redraws while it is dragged
+    because every frame is already in the browser.
     """
     frames, used = st.session_state[f"result.{name}"]
-    i = 0
+    table = getattr(parse_config(frames[0].toml), name)
+    if len(frames) == 1:
+        fig = charts.chart(name, frames[0].result, table)
+        alt = model.TABS[name]
+        if name not in runner.OWN_FIELD_AXIS:  # those maps span a range of B_x
+            alt += f" at B_x = {frames[0].label}"
+    else:
+        fps = st.number_input(
+            "Playback speed (frames per second)",
+            min_value=1,
+            max_value=60,
+            value=24,
+            step=1,
+            key=f"fps.{name}",
+            help="Used by the play button. Large frames may play slower than this.",
+        )
+        fig = charts.animated(
+            [charts.chart(name, f.result, table) for f in frames],
+            [f.label for f in frames],
+            fps=fps,
+        )
+        alt = f"{model.TABS[name]} for B_x from {frames[0].label} to {frames[-1].label}"
+    st.plotly_chart(fig, key=f"chart.{name}", config=CHART_CONFIG, alt=alt)
+    if name in ("ldos_field", "ldos_fault"):
+        show_cuts(name, frames)
+
+    # Downloads: the publication figure of one field, drawn when clicked.
+    # The chart's slider lives in the browser, so the field is picked here.
+    frame = frames[0]
     if len(frames) > 1:
-        i = st.select_slider(
-            "$B_x$",
-            options=range(len(frames)),
+        i = st.selectbox(
+            "Field to download",
+            range(len(frames)),
             format_func=lambda k: frames[k].label,
             key=f"frame.{name}",
         )
-    frame = frames[i]
-    rendered = frame.rendered
-    alt = model.TABS[name]
-    if name not in runner.OWN_FIELD_AXIS:  # those maps span a range of B_x
-        alt += f" at B_x = {frame.label}"
-    st.image(rendered.png, width=600, alt=alt)
+        frame = frames[i]
     with st.container(horizontal=True):
-        st.download_button("PNG", rendered.png, f"{rendered.stem}.png", "image/png",
-                           key=f"png.{name}", icon=":material/image:")
+        st.download_button(
+            "PNG",
+            lambda: model.figure_bytes(frame, name, "png"),
+            f"{frame.stem}.png",
+            "image/png",
+            key=f"png.{name}",
+            icon=":material/image:",
+        )
         st.download_button(
             "PDF",
-            # Rendered when clicked: a PDF per frame would double sweep time.
-            lambda: model.render_pdf(parse_config(frame.toml), name),
-            f"{rendered.stem}.pdf",
+            lambda: model.figure_bytes(frame, name, "pdf"),
+            f"{frame.stem}.pdf",
             "application/pdf",
             key=f"pdf.{name}",
             icon=":material/picture_as_pdf:",
         )
-        st.download_button("Config", used, f"{rendered.stem}.toml", "application/toml",
+        st.download_button("Config", used, f"{frame.stem}.toml", "application/toml",
                            key=f"toml.{name}", icon=":material/settings:")
         if len(frames) > 1:
             st.download_button(
                 f"All {len(frames)} frames",
-                lambda: model.frames_zip(frames, used),
+                lambda: model.frames_zip(frames, name, used),
                 f"{name}_sweep.zip",
                 "application/zip",
                 key=f"zip.{name}",
                 icon=":material/folder_zip:",
             )
+
+
+def show_cuts(name: str, frames) -> None:
+    """
+    LDOS(E) for columns picked from the map, overlaid as lines; in a sweep,
+    with its own slider over the fields.
+    """
+    m = frames[0].result
+    options = list(range(len(m.values)))
+    labels = {i: charts.column_label(m, i).replace("<sub>", "_").replace("</sub>", "")
+              for i in options}
+    key = f"cuts.{name}"
+    if key not in st.session_state:
+        st.session_state[key] = sorted({options[0], options[-1]})
+    else:
+        # Drop picks that no longer exist after a recompute with fewer columns.
+        picked = [i for i in st.session_state[key] if i in options]
+        if picked != st.session_state[key]:
+            st.session_state[key] = picked
+    chosen = st.multiselect(
+        "Line cuts", options, format_func=labels.get, key=key,
+        help="LDOS against energy for the chosen columns of the map.",
+    )
+    if chosen:
+        if len(frames) == 1:
+            fig = charts.ldos_cuts(m, chosen)
+        else:
+            fig = charts.animated(
+                [charts.ldos_cuts(f.result, chosen) for f in frames],
+                [f.label for f in frames],
+                fps=st.session_state.get(f"fps.{name}", 24),
+            )
+        st.plotly_chart(
+            fig,
+            key=f"cuts_chart.{name}",
+            config=CHART_CONFIG,
+            alt=f"LDOS against energy for {len(chosen)} columns of the map",
+        )
 
 
 for tab, (name, title) in zip(st.tabs(list(model.TABS.values())), model.TABS.items()):

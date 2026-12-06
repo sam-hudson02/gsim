@@ -10,63 +10,33 @@ same disorder.
 
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from matplotlib.figure import Figure
 
 from gsim import plotting
 from gsim.config import CALCULATIONS, Config, dumps, make_hamiltonian, resolve_bx
-from gsim.ham import Hamiltonian
 from gsim.parallel import default_workers
 from gsim.sim import Simulation
 
-# A step computes one calculation and returns (figure, output path); ext is the
-# file format from output.format.
-Step = Callable[[Simulation, Hamiltonian, object, str, str], tuple[Figure, str]]
+@dataclass(frozen=True)
+class Calculation:
+    """
+    How to run, plot and name one calculation.
 
+    calculate(sim, ham, table, executor, progress) returns the result
+    object (from results.py); only calculations in PARALLEL use executor
+    and progress. plot(result, table) draws the publication figure, and
+    path(result, root, ext) is where it is saved.
+    """
 
-def _band_structure(sim, ham, c, root, ext):
-    bands = sim.band_structure(samples=c.samples, max_qx_qc=c.max_qx_qc)
-    fig = plotting.plot_band_structure(bands, hitrate=c.hitrate, band_index=c.band_index)
-    return fig, plotting.band_structure_path(bands, root, ext)
-
-
-def _energy_gap(sim, ham, c, root, ext):
-    sweep = sim.eg_disorder(max_disorder_strength=c.max_disorder_strength, samples=c.samples)
-    return plotting.plot_energy_gap(sweep), plotting.energy_gap_path(sweep, root, ext)
-
-
-def _dos(sim, ham, c, root, ext):
-    result = sim.dos(
-        energy_range=c.energy_range,
-        steps=c.steps,
-        r=c.r,
-        max_q_qc=c.max_q_qc,
-        q_steps=c.q_steps,
-        broadening=c.broadening,
-    )
-    return plotting.plot_dos(result), plotting.dos_path(result, root, ext)
-
-
-def _prob_edge(sim, ham, c, root, ext):
-    states = sim.prob_edge(ham, start=c.start, end=c.end)
-    path = plotting.multi_prob_dist_path(states, root, ext)
-    return plotting.plot_multi_prob_dist(states), path
-
-
-def _evals_comparison(sim, ham, c, root, ext):
-    cmp = sim.compare_evals(
-        max_disorder_strength=c.max_disorder_strength, samples=c.samples, passes=c.passes
-    )
-    path = plotting.evals_comparison_path(cmp, root, ext)
-    return plotting.plot_evals_comparison(cmp), path
-
-
-def _trig_warp(sim, ham, c, root, ext):
-    tw = sim.trig_warp(ham, band_index=c.band_index, points=c.points, max_q_qc=c.max_q_qc)
-    return plotting.plot_trig_warp(tw), plotting.trig_warp_path(tw, root, ext)
+    calculate: Callable[..., Any]
+    plot: Callable[[Any, Any], Figure]
+    path: Callable[[Any, str, str], str]
 
 
 def _ldos_args(c) -> dict:
@@ -82,50 +52,97 @@ def _ldos_args(c) -> dict:
     }
 
 
-def _ldos_field(sim, ham, c, root, ext, executor=None, progress=None):
-    bx_values = np.linspace(c.bx_min, c.bx_max, c.bx_steps)
-    m = sim.ldos_field_map(bx_values, executor, progress, **_ldos_args(c))
-    return plotting.plot_ldos_field_map(m), plotting.ldos_field_map_path(m, root, ext)
+def fault_layers(c, n: int) -> list[int | None]:
+    """Fault positions an [ldos_fault] table asks for, None for no fault."""
+    layers: list[int | None] = list(c.layers) or list(range(n - 1))
+    return [None, *layers] if c.include_pristine else layers
 
 
-def _ldos_fault(sim, ham, c, root, ext, executor=None, progress=None):
-    layers = list(c.layers) or list(range(ham.n - 1))
-    if c.include_pristine:
-        layers = [None, *layers]
-    m = sim.ldos_fault_map(layers, executor, progress, **_ldos_args(c))
-    return plotting.plot_ldos_fault_map(m), plotting.ldos_fault_map_path(m, root, ext)
-
-
-STEPS: dict[str, Step] = {
-    "band_structure": _band_structure,
-    "energy_gap": _energy_gap,
-    "dos": _dos,
-    "prob_edge": _prob_edge,
-    "evals_comparison": _evals_comparison,
-    "trig_warp": _trig_warp,
-    "ldos_field": _ldos_field,
-    "ldos_fault": _ldos_fault,
+CALCS: dict[str, Calculation] = {
+    "band_structure": Calculation(
+        lambda sim, ham, c, ex, pr: sim.band_structure(
+            samples=c.samples, max_qx_qc=c.max_qx_qc
+        ),
+        lambda r, c: plotting.plot_band_structure(
+            r, hitrate=c.hitrate, band_index=c.band_index
+        ),
+        plotting.band_structure_path,
+    ),
+    "energy_gap": Calculation(
+        lambda sim, ham, c, ex, pr: sim.eg_disorder(
+            max_disorder_strength=c.max_disorder_strength, samples=c.samples
+        ),
+        lambda r, c: plotting.plot_energy_gap(r),
+        plotting.energy_gap_path,
+    ),
+    "dos": Calculation(
+        lambda sim, ham, c, ex, pr: sim.dos(
+            energy_range=c.energy_range,
+            steps=c.steps,
+            r=c.r,
+            max_q_qc=c.max_q_qc,
+            q_steps=c.q_steps,
+            broadening=c.broadening,
+        ),
+        lambda r, c: plotting.plot_dos(r),
+        plotting.dos_path,
+    ),
+    "prob_edge": Calculation(
+        lambda sim, ham, c, ex, pr: sim.prob_edge(ham, start=c.start, end=c.end),
+        lambda r, c: plotting.plot_multi_prob_dist(r),
+        plotting.multi_prob_dist_path,
+    ),
+    "evals_comparison": Calculation(
+        lambda sim, ham, c, ex, pr: sim.compare_evals(
+            max_disorder_strength=c.max_disorder_strength,
+            samples=c.samples,
+            passes=c.passes,
+        ),
+        lambda r, c: plotting.plot_evals_comparison(r),
+        plotting.evals_comparison_path,
+    ),
+    "trig_warp": Calculation(
+        lambda sim, ham, c, ex, pr: sim.trig_warp(
+            ham, band_index=c.band_index, points=c.points, max_q_qc=c.max_q_qc
+        ),
+        lambda r, c: plotting.plot_trig_warp(r),
+        plotting.trig_warp_path,
+    ),
+    "ldos_field": Calculation(
+        lambda sim, ham, c, ex, pr: sim.ldos_field_map(
+            np.linspace(c.bx_min, c.bx_max, c.bx_steps), ex, pr, **_ldos_args(c)
+        ),
+        lambda r, c: plotting.plot_ldos_field_map(r),
+        plotting.ldos_field_map_path,
+    ),
+    "ldos_fault": Calculation(
+        lambda sim, ham, c, ex, pr: sim.ldos_fault_map(
+            fault_layers(c, ham.n), ex, pr, **_ldos_args(c)
+        ),
+        lambda r, c: plotting.plot_ldos_fault_map(r),
+        plotting.ldos_fault_map_path,
+    ),
 }
+assert tuple(CALCS) == CALCULATIONS
 
-# Calculations made of many independent columns; their steps take an
-# executor to spread the columns over, and a progress callback.
+# Calculations made of many independent columns; they take an executor to
+# spread the columns over, and a progress callback.
 PARALLEL = frozenset({"ldos_field", "ldos_fault"})
 
 # Calculations that sweep B_x themselves. They run once per config, at the
 # configured B_y, whatever [sweep] says.
 OWN_FIELD_AXIS = frozenset({"ldos_field"})
-assert tuple(STEPS) == CALCULATIONS
 
 
-def compute(
+def calculate(
     cfg: Config,
     name: str,
     bx: float | None = None,
     executor=None,
     progress: Callable[[int, int], None] | None = None,
-) -> tuple[Figure, str]:
+) -> Any:
     """
-    Run one calculation on a fresh Hamiltonian and plot it, without saving.
+    Run one calculation on a fresh Hamiltonian and return its result.
 
     Args:
         cfg: Validated config. Its [name] table must be present.
@@ -136,16 +153,37 @@ def compute(
             executor to spread their columns over. Ignored by the others.
         progress: For calculations in PARALLEL, called as
             progress(done, total) as columns finish.
-    Returns:
-        (figure, path the figure would be saved to under cfg.output.dir)
     """
     ham = make_hamiltonian(cfg)
     if bx is not None:
         ham.update_mag(np.array([bx, cfg.hamiltonian.mag[1]]))
-    args = (Simulation(ham), ham, getattr(cfg, name), cfg.output.dir, cfg.output.format)
-    if name in PARALLEL:
-        return STEPS[name](*args, executor=executor, progress=progress)
-    return STEPS[name](*args)
+    table = getattr(cfg, name)
+    return CALCS[name].calculate(Simulation(ham), ham, table, executor, progress)
+
+
+def figure(cfg: Config, name: str, result: Any) -> Figure:
+    """The publication figure for a result of calculation name."""
+    return CALCS[name].plot(result, getattr(cfg, name))
+
+
+def output_path(cfg: Config, name: str, result: Any) -> str:
+    """Where the figure for a result is saved under cfg.output."""
+    return CALCS[name].path(result, cfg.output.dir, cfg.output.format)
+
+
+def compute(
+    cfg: Config,
+    name: str,
+    bx: float | None = None,
+    executor=None,
+    progress: Callable[[int, int], None] | None = None,
+) -> tuple[Figure, str]:
+    """
+    calculate, then plot: (figure, path it would be saved to). Arguments
+    as for calculate.
+    """
+    result = calculate(cfg, name, bx, executor, progress)
+    return figure(cfg, name, result), output_path(cfg, name, result)
 
 
 def run(
@@ -169,7 +207,7 @@ def run(
     """
     names = list(only) if only is not None else cfg.calculations
     for name in names:
-        if name not in STEPS:
+        if name not in CALCS:
             raise ValueError(f"unknown calculation {name!r}")
         if getattr(cfg, name) is None:
             raise ValueError(f"calculation {name!r} has no [{name}] table in the config")

@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import types
+from typing import Any
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -25,16 +26,16 @@ from concurrent.futures.process import BrokenProcessPool
 from gsim import runner
 from gsim.config import Config, dumps, parse_config
 from gsim.parallel import default_workers
-from gsim.gui.model import Frame, Rendered, frame_config, frame_fields, render
+from gsim.gui.model import Frame, calculate, frame_config, frame_fields, make_frame
 
 # progress(done, total, text): text is a ready-made status line.
 Progress = Callable[[int, int, str], None]
 
 
-def render_job(toml: str, name: str) -> Rendered:
-    """One frame, in a worker. Takes TOML so the job pickles cheaply."""
+def calculate_job(toml: str, name: str) -> Any:
+    """One frame's result, in a worker. Takes TOML so the job pickles cheaply."""
     with contextlib.redirect_stdout(io.StringIO()):  # silence progress bars
-        return render(parse_config(toml), name)
+        return calculate(parse_config(toml), name)
 
 
 def _warm_up() -> None:
@@ -84,23 +85,23 @@ class Workers:
 class FrameCache:
     """
     Least-recently-used map from (single-field config, calculation) to its
-    rendered frame. Thread-safe, so one instance can serve every browser
+    result. Thread-safe, so one instance can serve every browser
     session of the GUI.
     """
 
     def __init__(self, max_entries: int = 512):
         self.max_entries = max_entries
-        self._items: OrderedDict[tuple[str, str], Rendered] = OrderedDict()
+        self._items: OrderedDict[tuple[str, str], Any] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, key: tuple[str, str]) -> Rendered | None:
+    def get(self, key: tuple[str, str]) -> Any | None:
         with self._lock:
             if key in self._items:
                 self._items.move_to_end(key)
                 return self._items[key]
             return None
 
-    def put(self, key: tuple[str, str], value: Rendered) -> None:
+    def put(self, key: tuple[str, str], value: Any) -> None:
         with self._lock:
             self._items[key] = value
             self._items.move_to_end(key)
@@ -116,7 +117,7 @@ def frame_text(done: int, total: int, label: str) -> str:
     return text + (f", last $B_x$ = {label}" if done and label else "")
 
 
-def render_frames(
+def compute_frames(
     cfg: Config,
     name: str,
     workers: Workers | None = None,
@@ -124,7 +125,7 @@ def render_frames(
     progress: Progress | None = None,
 ) -> list[Frame]:
     """
-    Compute and render one calculation at every frame field of cfg.
+    Compute one calculation at every frame field of cfg.
 
     Args:
         workers: Pool to spread frames over. None, or a single frame left
@@ -146,7 +147,7 @@ def render_frames(
         cfg = frame_config(cfg, cfg.hamiltonian.mag[0])
     fields_ = frame_fields(cfg)
     tomls = [dumps(frame_config(cfg, bx)) for bx, _ in fields_]
-    results: dict[int, Rendered] = {}
+    results: dict[int, Any] = {}
     for i, toml in enumerate(tomls):
         if cache is not None and (hit := cache.get((toml, name))) is not None:
             results[i] = hit
@@ -154,10 +155,10 @@ def render_frames(
     total = len(fields_)
     todo = [i for i in range(total) if i not in results]
 
-    def done(i: int, rendered: Rendered) -> None:
-        results[i] = rendered
+    def done(i: int, result_: Any) -> None:
+        results[i] = result_
         if cache is not None:
-            cache.put((tomls[i], name), rendered)
+            cache.put((tomls[i], name), result_)
         if progress is not None:
             progress(len(results), total, frame_text(len(results), total, fields_[i][1]))
 
@@ -173,21 +174,22 @@ def render_frames(
 
         pool = workers.pool if workers is not None and not workers.broken else None
         try:
-            done(i, render(parse_config(tomls[i]), name, executor=pool, progress=columns))
+            done(i, calculate(parse_config(tomls[i]), name, executor=pool, progress=columns))
         except BrokenProcessPool:
             workers.broken = True
 
     if workers is not None and not workers.broken and len(todo) > 1:
         try:
-            futures = {workers.pool.submit(render_job, tomls[i], name): i for i in todo}
+            futures = {workers.pool.submit(calculate_job, tomls[i], name): i for i in todo}
             for future in as_completed(futures):
                 done(futures[future], future.result())
         except BrokenProcessPool:
             workers.broken = True
     for i in todo:  # anything left: no pool, one frame, or a broken pool
         if i not in results:
-            done(i, render(parse_config(tomls[i]), name))
+            done(i, calculate(parse_config(tomls[i]), name))
 
     return [
-        Frame(bx, label, results[i], tomls[i]) for i, (bx, label) in enumerate(fields_)
+        make_frame(bx, label, results[i], tomls[i], name)
+        for i, (bx, label) in enumerate(fields_)
     ]
