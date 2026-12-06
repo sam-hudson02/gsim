@@ -83,8 +83,10 @@ def test_compute_shows_plot_and_downloads():
     at = app(**SMALL, **{"band_structure.samples": 5})
     button(at, "run.band_structure").click().run()
     assert not at.exception
-    rendered, used = at.session_state["result.band_structure"]
-    assert rendered.png.startswith(b"\x89PNG")
+    frames, used = at.session_state["result.band_structure"]
+    assert len(frames) == 1
+    assert frames[0].rendered.png.startswith(b"\x89PNG")
+    assert not at.select_slider  # one field, nothing to pan
     assert parse_config(used).hamiltonian.n == 4
 
 
@@ -170,4 +172,147 @@ def test_every_tab_computes(name):
     at = app(**SMALL, **small)
     button(at, f"run.{name}").click().run()
     assert not at.exception, at.exception
-    assert at.session_state[f"result.{name}"][0].png.startswith(b"\x89PNG")
+    frames, _ = at.session_state[f"result.{name}"]
+    assert frames[0].rendered.png.startswith(b"\x89PNG")
+
+
+# --- sweeps ---------------------------------------------------------------------
+
+
+def sweep_state(**changes):
+    state = model.state_from_config(build_config({"hamiltonian": {"n": 6}}))
+    state.update({"field.mode": "sweep", "sweep.start": 0.0, "sweep.stop": 40.0,
+                  "sweep.steps": 5, "sweep.thresholds": False})
+    state.update(changes)
+    return state
+
+
+def test_sweep_values_even_spacing():
+    assert model.sweep_values(sweep_state()) == [0.0, 10.0, 20.0, 30.0, 40.0]
+
+
+def test_sweep_single_value_when_start_equals_stop():
+    assert model.sweep_values(sweep_state(**{"sweep.stop": 0.0})) == [0.0]
+
+
+def test_sweep_too_many_steps_is_a_config_error():
+    with pytest.raises(ConfigError, match="sweep.steps"):
+        model.sweep_values(sweep_state(**{"sweep.steps": model.MAX_FRAMES + 1}))
+
+
+def test_sweep_thresholds_only_those_that_apply():
+    no_fault = model.sweep_values(sweep_state(**{"sweep.thresholds": True}))
+    assert "soliton_collision_threshold" not in no_fault
+    assert "soliton_threshold" in no_fault
+    fault = model.sweep_values(
+        sweep_state(**{"sweep.thresholds": True, "hamiltonian.fault": True,
+                       "hamiltonian.bernal_layer": 1})
+    )
+    assert "soliton_collision_threshold" in fault
+
+
+def test_sweep_config_round_trips_through_state():
+    cfg = model.config_from_state(sweep_state(**{"sweep.thresholds": True}))
+    assert cfg.sweep.bx[:5] == [0.0, 10.0, 20.0, 30.0, 40.0]
+    back = model.config_from_state(model.state_from_config(cfg))
+    assert back.sweep == cfg.sweep
+
+
+def test_frame_fields_sorted_with_thresholds_in_range():
+    cfg = model.config_from_state(sweep_state(**{"sweep.stop": 1000.0, "sweep.thresholds": True}))
+    found = model.thresholds(cfg)
+    fields_ = model.frame_fields(cfg)
+    values = [bx for bx, _ in fields_]
+    assert values == sorted(values)
+    soliton = found["soliton_threshold"]
+    assert soliton < 1000  # n=6 soliton field is inside the range
+    assert any(abs(bx - soliton) < 1e-9 and "(soliton)" in label for bx, label in fields_)
+    # zero-energy field for n=6 is far above 1000 T: dropped
+    assert all("zero energy" not in label for _, label in fields_)
+
+
+def test_frame_fields_single_field():
+    cfg = build_config({"hamiltonian": {"mag": [12.5, 0]}})
+    assert model.frame_fields(cfg) == [(12.5, "12.50 T")]
+
+
+def test_frame_config_is_single_run_at_field():
+    cfg = model.config_from_state(sweep_state(**{"hamiltonian.by": 3.0}))
+    one = model.frame_config(cfg, 25.0)
+    assert one.sweep.bx == [] and one.hamiltonian.mag == (25.0, 3.0)
+    assert cfg.sweep.bx  # original untouched
+
+
+def test_render_frames_one_per_field_with_progress():
+    cfg = model.config_from_state(sweep_state(**{"sweep.steps": 3}), ["band_structure"])
+    cfg.band_structure.samples = 4
+    calls = []
+    frames = model.render_frames(
+        cfg, "band_structure", progress=lambda d, t, label: calls.append((d, t)),
+    )
+    assert [f.bx for f in frames] == [0.0, 20.0, 40.0]
+    assert calls == [(0, 3), (1, 3), (2, 3)]
+    assert frames[1].rendered.stem == "band_structure_Bx20.00_no_disorder"
+    assert len({f.rendered.png for f in frames}) == 3
+
+
+def test_frames_zip_holds_every_frame_and_config():
+    import io
+    import zipfile
+
+    cfg = model.config_from_state(sweep_state(**{"sweep.steps": 2}), ["band_structure"])
+    cfg.band_structure.samples = 4
+    frames = model.render_frames(cfg, "band_structure")
+    names = zipfile.ZipFile(io.BytesIO(model.frames_zip(frames, "x = 1\n"))).namelist()
+    assert len(names) == 5 and "config.toml" in names
+
+
+def test_page_sweep_computes_frames_and_slider_pans():
+    state = sweep_state(**{"sweep.steps": 3, "band_structure.samples": 4})
+    at = app(**{k: v for k, v in state.items() if not k.startswith("dos.")})
+    assert not at.number_input(key="sweep.start").disabled
+    button(at, "run.band_structure").click().run()
+    assert not at.exception, at.exception
+    frames, used = at.session_state["result.band_structure"]
+    assert [f.bx for f in frames] == [0.0, 20.0, 40.0]
+    assert parse_config(used).sweep.bx == [0.0, 20.0, 40.0]
+    slider = at.select_slider(key="frame.band_structure")
+    assert slider.value == 0
+    slider.set_value(2).run()
+    assert not at.exception
+    assert at.session_state["frame.band_structure"] == 2
+
+
+def test_page_sweep_hides_single_field_and_threshold_buttons():
+    at = app(**sweep_state())
+    keys = {n.key for n in at.number_input}
+    assert "hamiltonian.bx" not in keys and "sweep.start" in keys
+    assert not any(b.key and b.key.startswith("use.") for b in at.button)
+
+
+def test_unseeded_disorder_sweep_uses_one_realisation():
+    state = sweep_state(**{"sweep.steps": 2, "disorder.type": "onsite",
+                           "disorder.strength": 0.05, "prob_edge.end": 0})
+    at = app(**state)
+    button(at, "run.prob_edge").click().run()
+    assert not at.exception, at.exception
+    frames, _ = at.session_state["result.prob_edge"]
+    assert len(frames) == 2
+
+
+def test_hidden_values_survive_being_hidden():
+    at = app(**{"hamiltonian.fault": True, "hamiltonian.bernal_layer": 2})
+    at.checkbox(key="hamiltonian.fault").uncheck().run()
+    at.checkbox(key="hamiltonian.fault").check().run()
+    assert not at.exception, at.exception
+    assert at.number_input(key="hamiltonian.bernal_layer").value == 2
+
+
+def test_single_field_value_survives_a_sweep():
+    at = app(**{"hamiltonian.bx": 42.0})
+    at.session_state["field.mode"] = "sweep"
+    at.run()
+    at.session_state["field.mode"] = "single"
+    at.run()
+    assert not at.exception, at.exception
+    assert at.number_input(key="hamiltonian.bx").value == 42.0

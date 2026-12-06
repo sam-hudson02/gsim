@@ -7,6 +7,9 @@ data a config file holds and validated by the same loader, so the GUI and
 the CLI cannot disagree about what a setting means.
 """
 
+import copy
+
+import numpy as np
 import streamlit as st
 
 from gsim.config import Config, ConfigError, dumps, parse_config
@@ -28,25 +31,42 @@ def on_upload() -> None:
     st.session_state.update(model.state_from_config(cfg))
 
 
-if "hamiltonian.n" not in st.session_state:
-    st.session_state.update(model.state_from_config(model.defaults()))
+# Streamlit deletes a widget's key on any run where the widget is not drawn,
+# e.g. the fault layer while the fault is off, or B_x while sweeping. Writing
+# every key back at the top of each run keeps those values, so switching a
+# section back on restores what was there, and missing keys get defaults.
+for _key, _default in model.state_from_config(model.defaults()).items():
+    st.session_state[_key] = st.session_state.get(_key, _default)
 
 
 def build(names=()) -> Config:
     return model.config_from_state(st.session_state, names)
 
 
-@st.cache_data(max_entries=32, show_spinner=False)
+# One entry per (single-field config, calculation): sweeps cache frame by
+# frame, so widening a sweep or revisiting a field reuses what was computed.
+@st.cache_data(max_entries=256, show_spinner=False)
 def render_cached(toml: str, name: str) -> model.Rendered:
     return model.render(parse_config(toml), name)
 
 
-def render(cfg: Config, name: str) -> model.Rendered:
-    # Random disorder without a fixed seed should differ on every click, so
-    # only deterministic runs are cached.
-    if cfg.disorder.type == "none" or cfg.disorder.seed is not None:
-        return render_cached(dumps(cfg), name)
-    return model.render(cfg, name)
+def compute(cfg: Config, name: str, bar) -> list[model.Frame]:
+    """Every frame of cfg for one calculation, updating the progress bar."""
+    if cfg.disorder.type != "none" and cfg.disorder.seed is None:
+        # Random disorder without a fixed seed: draw one seed for this click,
+        # so a sweep shows one disorder realisation at every field rather
+        # than a new one per frame. Not cached, so each click differs.
+        cfg = copy.deepcopy(cfg)
+        cfg.disorder.seed = int(np.random.default_rng().integers(2**31))
+        render_one = model.render
+    else:
+        def render_one(c: Config, n: str) -> model.Rendered:
+            return render_cached(dumps(c), n)
+
+    def progress(done: int, total: int, label: str) -> None:
+        bar.progress(done / total, text=f"$B_x$ = {label} ({done + 1} of {total})")
+
+    return model.render_frames(cfg, name, render_one, progress)
 
 
 # --- Sidebar: the system ----------------------------------------------------------
@@ -74,7 +94,28 @@ if st.session_state["hamiltonian.fault"]:
     )
 
 side.subheader("Field")
-side.number_input("$B_x$ (T)", step=5.0, format="%.2f", key="hamiltonian.bx")
+side.segmented_control(
+    "$B_x$",
+    ["single", "sweep"],
+    format_func={"single": "Single value", "sweep": "Sweep"}.get,
+    required=True,
+    key="field.mode",
+)
+sweeping = st.session_state["field.mode"] == "sweep"
+if sweeping:
+    side.number_input("From $B_x$ (T)", step=5.0, format="%.2f", key="sweep.start")
+    side.number_input("To $B_x$ (T)", step=5.0, format="%.2f", key="sweep.stop")
+    side.number_input(
+        "Values", min_value=1, max_value=model.MAX_FRAMES, step=5, key="sweep.steps",
+        help="Evenly spaced values from the first field to the last, inclusive.",
+    )
+    side.checkbox(
+        "Include characteristic fields",
+        key="sweep.thresholds",
+        help="Add the soliton, collision and zero-energy fields that fall in the range.",
+    )
+else:
+    side.number_input("$B_x$ (T)", step=5.0, format="%.2f", key="hamiltonian.bx")
 side.number_input("$B_y$ (T)", step=5.0, format="%.2f", key="hamiltonian.by")
 
 side.subheader("Disorder")
@@ -128,11 +169,12 @@ for col, (key, value) in zip(cols, thresholds.items()):
         col.metric(label, "n/a", help=NOT_APPLICABLE[key])
         continue
     col.metric(label, f"{value:.2f} T")
-    col.button(
-        "Use as $B_x$",
-        key=f"use.{key}",
-        on_click=lambda v=value: st.session_state.update({"hamiltonian.bx": round(v, 2)}),
-    )
+    if not sweeping:
+        col.button(
+            "Use as $B_x$",
+            key=f"use.{key}",
+            on_click=lambda v=value: st.session_state.update({"hamiltonian.bx": round(v, 2)}),
+        )
 
 try:
     side.download_button(
@@ -197,6 +239,42 @@ def tab_controls(name: str) -> None:
         st.caption("Uses the disorder type from the sidebar.")
 
 
+@st.fragment
+def show_result(name: str) -> None:
+    """
+    The computed frames for one tab, with a slider over B_x when there are
+    several. A fragment, so moving the slider redraws only this part.
+    """
+    frames, used = st.session_state[f"result.{name}"]
+    i = 0
+    if len(frames) > 1:
+        i = st.select_slider(
+            "$B_x$",
+            options=range(len(frames)),
+            format_func=lambda k: frames[k].label,
+            key=f"frame.{name}",
+        )
+    frame = frames[i]
+    rendered = frame.rendered
+    st.image(rendered.png, width=600, alt=f"{model.TABS[name]} at B_x = {frame.label}")
+    with st.container(horizontal=True):
+        st.download_button("PNG", rendered.png, f"{rendered.stem}.png", "image/png",
+                           key=f"png.{name}", icon=":material/image:")
+        st.download_button("PDF", rendered.pdf, f"{rendered.stem}.pdf", "application/pdf",
+                           key=f"pdf.{name}", icon=":material/picture_as_pdf:")
+        st.download_button("Config", used, f"{rendered.stem}.toml", "application/toml",
+                           key=f"toml.{name}", icon=":material/settings:")
+        if len(frames) > 1:
+            st.download_button(
+                f"All {len(frames)} frames",
+                lambda: model.frames_zip(frames, used),
+                f"{name}_sweep.zip",
+                "application/zip",
+                key=f"zip.{name}",
+                icon=":material/folder_zip:",
+            )
+
+
 for tab, (name, title) in zip(st.tabs(list(model.TABS.values())), model.TABS.items()):
     with tab:
         tab_controls(name)
@@ -207,21 +285,15 @@ for tab, (name, title) in zip(st.tabs(list(model.TABS.values())), model.TABS.ite
             continue
         toml = dumps(cfg)
         if st.button("Compute", key=f"run.{name}", type="primary"):
-            with st.spinner(f"Computing {title.lower()}..."):
-                st.session_state[f"result.{name}"] = (render(cfg, name), toml)
+            bar = st.progress(0.0)
+            frames = compute(cfg, name, bar)
+            bar.empty()
+            st.session_state[f"result.{name}"] = (frames, toml)
+            st.session_state.pop(f"frame.{name}", None)  # new frames, start at the first
 
-        result = st.session_state.get(f"result.{name}")
-        if result is None:
+        if f"result.{name}" not in st.session_state:
             st.info("Set the parameters, then press Compute.")
             continue
-        rendered, used = result
-        if used != toml:
+        if st.session_state[f"result.{name}"][1] != toml:
             st.warning("Settings changed since this plot was computed.")
-        st.image(rendered.png, width=600)
-        d = st.columns([1, 1, 1, 9], gap="small")
-        d[0].download_button("PNG", rendered.png, f"{rendered.stem}.png", "image/png",
-                             key=f"png.{name}")
-        d[1].download_button("PDF", rendered.pdf, f"{rendered.stem}.pdf",
-                             "application/pdf", key=f"pdf.{name}")
-        d[2].download_button("Config", used, f"{rendered.stem}.toml", "application/toml",
-                             key=f"toml.{name}")
+        show_result(name)

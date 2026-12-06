@@ -3,12 +3,15 @@
 Kept apart from app.py so it can be tested without a browser session.
 """
 
+import copy
 import io
-from collections.abc import Iterable, Mapping
+import zipfile
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import PurePath
 from typing import Any
 
+import numpy as np
 from matplotlib.figure import Figure
 
 from gsim import runner, utils
@@ -45,6 +48,8 @@ assert set(TABLE_KEYS) == set(TABS)
 
 NM = 1e-9  # the interlayer distance is shown in nm and stored in m
 
+MAX_FRAMES = 201  # cap on a sweep's evenly spaced B_x values
+
 THRESHOLD_LABELS = {
     "soliton_threshold": "Soliton",
     "soliton_collision_threshold": "Soliton collision",
@@ -59,6 +64,15 @@ class Rendered:
     png: bytes
     pdf: bytes
     stem: str  # file name without extension, from the CLI's naming scheme
+
+
+@dataclass(frozen=True)
+class Frame:
+    """One B_x value of a computed run: the field, its label, the plot."""
+
+    bx: float
+    label: str  # e.g. "43.94 T" or "113.33 T (soliton)"
+    rendered: Rendered
 
 
 def defaults() -> Config:
@@ -90,6 +104,7 @@ def state_from_config(cfg: Config) -> dict[str, Any]:
         "disorder.strength": float(dis.strength),
         "disorder.fixed_seed": dis.seed is not None,
         "disorder.seed": dis.seed if dis.seed is not None else 0,
+        **_sweep_state(cfg),
     }
     tables = {name: getattr(cfg, name) or getattr(base, name) for name in TABS}
     for name, keys in TABLE_KEYS.items():
@@ -103,6 +118,32 @@ def state_from_config(cfg: Config) -> dict[str, Any]:
         str(i) for i in tables["band_structure"].band_index
     )
     return state
+
+
+def _sweep_state(cfg: Config) -> dict[str, Any]:
+    """
+    Sweep widgets for cfg.sweep.bx. The GUI sweeps evenly spaced values plus,
+    optionally, the named thresholds, so an arbitrary list of numbers from a
+    file is shown as the even sweep over the same range and count.
+    """
+    numbers = [float(v) for v in cfg.sweep.bx if not isinstance(v, str)]
+    names = [v for v in cfg.sweep.bx if isinstance(v, str)]
+    if not cfg.sweep.bx:
+        bx = float(cfg.hamiltonian.mag[0])
+        return {
+            "field.mode": "single",
+            "sweep.start": bx,
+            "sweep.stop": bx + 100.0,
+            "sweep.steps": 21,
+            "sweep.thresholds": False,
+        }
+    return {
+        "field.mode": "sweep",
+        "sweep.start": min(numbers, default=0.0),
+        "sweep.stop": max(numbers, default=0.0),
+        "sweep.steps": min(max(len(numbers), 1), MAX_FRAMES),
+        "sweep.thresholds": bool(names),
+    }
 
 
 def config_from_state(state: Mapping[str, Any], names: Iterable[str] = ()) -> Config:
@@ -125,6 +166,8 @@ def config_from_state(state: Mapping[str, Any], names: Iterable[str] = ()) -> Co
     if state["disorder.fixed_seed"]:
         disorder["seed"] = state["disorder.seed"]
     data: dict[str, Any] = {"hamiltonian": ham, "disorder": disorder}
+    if state["field.mode"] == "sweep":
+        data["sweep"] = {"bx": sweep_values(state)}
     for name in names:
         table = {key: state[f"{name}.{key}"] for key in TABLE_KEYS[name]}
         if name == "band_structure":
@@ -139,6 +182,104 @@ def config_from_state(state: Mapping[str, Any], names: Iterable[str] = ()) -> Co
             table["max_q_qc"] = state["dos.max_q_qc"]
         data[name] = table
     return build_config(data)
+
+
+def sweep_values(state: Mapping[str, Any]) -> list[float | str]:
+    """
+    sweep.bx for the sweep widgets: evenly spaced values from start to stop
+    (one value if start equals stop), then the threshold names if asked for.
+    Names are resolved later, against the Hamiltonian, by frame_fields.
+    """
+    start, stop = float(state["sweep.start"]), float(state["sweep.stop"])
+    steps = 1 if start == stop else int(state["sweep.steps"])
+    if not 1 <= steps <= MAX_FRAMES:
+        raise ConfigError(f"sweep.steps: must be in [1, {MAX_FRAMES}], got {steps}")
+    values: list[float | str] = [
+        round(float(v), 4) for v in np.linspace(start, stop, steps)
+    ]
+    if state["sweep.thresholds"]:
+        values += applicable_thresholds(state)
+    return values
+
+
+def applicable_thresholds(state: Mapping[str, Any]) -> list[str]:
+    """Threshold names that exist for the stack the widgets describe."""
+    n = state["hamiltonian.n"]
+    if n < 2:
+        return []
+    names = ["soliton_threshold", "zero_energy_threshold"]
+    layer = state["hamiltonian.bernal_layer"]
+    if state["hamiltonian.fault"] and layer + 1 != (n - 1) / 2:
+        names.insert(1, "soliton_collision_threshold")
+    return names
+
+
+def frame_fields(cfg: Config) -> list[tuple[float, str]]:
+    """
+    (B_x, label) for every frame cfg describes, in increasing B_x. Without a
+    sweep this is the single field hamiltonian.mag[0]. Threshold names
+    resolve against the stack; ones that do not apply to it, or fall
+    outside the range of the numeric values, are dropped. Repeats (to
+    0.01 T) are merged, keeping the threshold's label.
+    """
+    if not cfg.sweep.bx:
+        bx = float(cfg.hamiltonian.mag[0])
+        return [(bx, f"{bx:.2f} T")]
+    numbers = [float(v) for v in cfg.sweep.bx if not isinstance(v, str)]
+    lo, hi = min(numbers, default=-np.inf), max(numbers, default=np.inf)
+    frames = {round(v, 2): (v, f"{v:.2f} T") for v in numbers}
+    named = [v for v in cfg.sweep.bx if isinstance(v, str)]
+    if named:
+        found = thresholds(cfg)
+        for name in named:
+            value = found[name]
+            if value is not None and lo - 1e-9 <= value <= hi + 1e-9:
+                label = f"{value:.2f} T ({THRESHOLD_LABELS[name].lower()})"
+                frames[round(value, 2)] = (value, label)
+    return [frames[k] for k in sorted(frames)]
+
+
+def frame_config(cfg: Config, bx: float) -> Config:
+    """cfg as a single run at B_x = bx (B_y unchanged), without the sweep."""
+    out = copy.deepcopy(cfg)
+    out.sweep.bx = []
+    out.hamiltonian.mag = (float(bx), float(cfg.hamiltonian.mag[1]))
+    return out
+
+
+def render_frames(
+    cfg: Config,
+    name: str,
+    render_one: Callable[[Config, str], Rendered] | None = None,
+    progress: Callable[[int, int, str], None] | None = None,
+) -> list[Frame]:
+    """
+    Compute and render one calculation at every frame field of cfg.
+
+    Args:
+        render_one: Renders a single-field config; default render(). The
+            GUI passes a cached version.
+        progress: Called as progress(done, total, label) before each frame.
+    """
+    render_one = render_one or render
+    fields_ = frame_fields(cfg)
+    frames = []
+    for i, (bx, label) in enumerate(fields_):
+        if progress is not None:
+            progress(i, len(fields_), label)
+        frames.append(Frame(bx, label, render_one(frame_config(cfg, bx), name)))
+    return frames
+
+
+def frames_zip(frames: Iterable[Frame], config_toml: str) -> bytes:
+    """Every frame as PNG and PDF, plus the config that made them, zipped."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for frame in frames:
+            z.writestr(f"{frame.rendered.stem}.png", frame.rendered.png)
+            z.writestr(f"{frame.rendered.stem}.pdf", frame.rendered.pdf)
+        z.writestr("config.toml", config_toml)
+    return buf.getvalue()
 
 
 def thresholds(cfg: Config) -> dict[str, float | None]:
