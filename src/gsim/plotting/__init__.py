@@ -9,20 +9,20 @@ Figures are created with matplotlib.figure.Figure rather than pyplot, so no
 GUI backend or global pyplot state is involved.
 """
 
-from plotting.common import PLOTS_DIR, get_axes, save_figure
-from plotting.style import label_panels
-from plotting.band_structure import plot_band_structure, band_structure_path
-from plotting.energy_gap import plot_energy_gap, energy_gap_path
-from plotting.psi import plot_psi, psi_path
-from plotting.prob_dist import (
+from gsim.plotting.common import PLOTS_DIR, get_axes, save_figure
+from gsim.plotting.style import label_panels
+from gsim.plotting.band_structure import plot_band_structure, band_structure_path
+from gsim.plotting.energy_gap import plot_energy_gap, energy_gap_path
+from gsim.plotting.psi import plot_psi, psi_path
+from gsim.plotting.prob_dist import (
     multi_prob_dist_path,
     plot_multi_prob_dist,
     plot_prob_dist,
     prob_dist_path,
 )
-from plotting.dos import plot_dos, dos_path
-from plotting.evals_comparison import plot_evals_comparison, evals_comparison_path
-from plotting.trig_warp import find_local_extrema, plot_trig_warp, trig_warp_path
+from gsim.plotting.dos import plot_dos, dos_path
+from gsim.plotting.evals_comparison import plot_evals_comparison, evals_comparison_path
+from gsim.plotting.trig_warp import find_local_extrema, plot_trig_warp, trig_warp_path
 
 __all__ = [
     "PLOTS_DIR",

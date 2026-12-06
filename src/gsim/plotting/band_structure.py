@@ -3,8 +3,8 @@
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from plotting.common import PLOTS_DIR, get_axes
-from plotting.style import (
+from gsim.plotting.common import PLOTS_DIR, get_axes
+from gsim.plotting.style import (
     NEUTRAL,
     SERIES,
     SINGLE_COLUMN,
@@ -14,7 +14,7 @@ from plotting.style import (
     styled,
     zero_line,
 )
-from results import BandStructure
+from gsim.results import BandStructure
 
 
 @styled

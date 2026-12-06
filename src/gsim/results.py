@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-import utils
-from ham import Hamiltonian
+from gsim import utils
+from gsim.ham import Hamiltonian
 
 
 @dataclass(frozen=True, eq=False)

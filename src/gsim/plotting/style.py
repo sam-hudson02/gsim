@@ -23,7 +23,7 @@ from matplotlib.axes import Axes
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import AutoMinorLocator
 
-from results import RunInfo
+from gsim.results import RunInfo
 
 SINGLE_COLUMN = (3.4, 2.55)
 SINGLE_COLUMN_TALL = (3.4, 2.9)
@@ -36,7 +36,7 @@ REFERENCE = "#b5b5b5"
 SURFACE = "#ffffff"
 SERIES = ("#257de0", "#f47230")  # blue, orange
 SEQUENTIAL = LinearSegmentedColormap.from_list(
-    "phys450_blues",
+    "gsim_blues",
     ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"],
 )
 

@@ -12,7 +12,7 @@ from dataclasses import fields, is_dataclass
 from pathlib import Path
 from typing import Any, Iterable, Literal, get_args, get_origin, get_type_hints
 
-from config.schema import Config, ConfigError
+from gsim.config.schema import Config, ConfigError
 
 
 def load_config(path: str | Path, overrides: Iterable[str] = ()) -> Config:

@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import utils
-from config import load_config, make_hamiltonian, parse_config, resolve_bx
-from ham import DisorderType, Hamiltonian
+from gsim import utils
+from gsim.config import load_config, make_hamiltonian, parse_config, resolve_bx
+from gsim.ham import DisorderType, Hamiltonian
 
 EXAMPLE = Path(__file__).parents[2] / "configs" / "example.toml"
 

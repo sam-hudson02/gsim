@@ -10,7 +10,7 @@ from scipy.constants import h
 from scipy.constants import hbar as hbar_SI
 
 if TYPE_CHECKING:
-    from ham import Hamiltonian
+    from gsim.ham import Hamiltonian
 
 HBAR_EV = hbar_SI / eC  # reduced Planck constant in eV s
 LATTICE_CONSTANT = 0.246e-9  # graphene lattice constant in meters

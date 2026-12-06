@@ -1,6 +1,6 @@
 # Example run: 20-layer RMG with a Bernal fault at layer 7 and onsite
 # disorder, swept over in-plane field. Same setup as band_structure_prob()
-# in src/main.py.
+# in the old main.py.
 #
 # Every key is optional; anything left out takes its default. A
 # calculation runs only if its table is present.

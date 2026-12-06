@@ -4,7 +4,7 @@ import numpy as np
 from scipy.constants import e as eC
 from scipy.constants import hbar as hbar_SI
 
-from utils import HBAR_EV, LATTICE_CONSTANT, fermi_v
+from gsim.utils import HBAR_EV, LATTICE_CONSTANT, fermi_v
 
 
 class DisorderType(Enum):

@@ -1,6 +1,6 @@
 import numpy as np
 
-from ham import Hamiltonian
+from gsim.ham import Hamiltonian
 
 
 class Solver:

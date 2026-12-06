@@ -8,10 +8,10 @@ Typical use::
     Path("run.toml").write_text(dumps(cfg))
 """
 
-from config.build import make_hamiltonian, resolve_bx
-from config.loader import apply_override, build_config, load_config, parse_config
-from config.schema import CALCULATIONS, THRESHOLD_NAMES, Config, ConfigError
-from config.writer import dumps, to_dict
+from gsim.config.build import make_hamiltonian, resolve_bx
+from gsim.config.loader import apply_override, build_config, load_config, parse_config
+from gsim.config.schema import CALCULATIONS, THRESHOLD_NAMES, Config, ConfigError
+from gsim.config.writer import dumps, to_dict
 
 __all__ = [
     "CALCULATIONS",

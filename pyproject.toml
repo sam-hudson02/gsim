@@ -1,6 +1,7 @@
 [project]
-name = "phys450"
+name = "gsim"
 version = "0.1.0"
+description = "Rhombohedral multilayer graphene with Bernal stacking faults in an in-plane magnetic field"
 requires-python = ">=3.14"
 dependencies = [
     "alive-progress>=3.3.0",
@@ -10,11 +11,17 @@ dependencies = [
     "scipy>=1.18.1",
 ]
 
+[project.scripts]
+gsim = "gsim.cli:cli"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
 testpaths = ["tests"]

@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from cli import cli
-from config import CALCULATIONS, load_config
+from gsim.cli import cli
+from gsim.config import CALCULATIONS, load_config
 
 CONFIGS = Path(__file__).parents[1] / "configs"
 
@@ -160,3 +160,9 @@ def test_run_several_configs_validates_all_first(config, tmp_path):
 
 def test_run_needs_a_config():
     assert invoke("run").exit_code == 2
+
+
+def test_version():
+    result = CliRunner().invoke(cli, ["--version"])
+    assert result.exit_code == 0
+    assert "0.1.0" in result.output

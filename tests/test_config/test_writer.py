@@ -5,8 +5,8 @@ import tomllib
 
 import pytest
 
-from config import dumps, parse_config, to_dict
-from config.schema import (
+from gsim.config import dumps, parse_config, to_dict
+from gsim.config.schema import (
     Config,
     DisorderConfig,
     DosConfig,

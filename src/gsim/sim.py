@@ -9,8 +9,8 @@ from alive_progress import alive_bar
 from scipy.constants import e as eC
 from scipy.constants import hbar as hbar_SI
 
-from ham import DisorderType, Hamiltonian
-from results import (
+from gsim.ham import DisorderType, Hamiltonian
+from gsim.results import (
     BandStructure,
     DensityOfStates,
     EnergyGapSweep,
@@ -19,7 +19,7 @@ from results import (
     States,
     TrigWarp,
 )
-from solvers import Solver
+from gsim.solvers import Solver
 
 
 class Simulation:

@@ -5,8 +5,8 @@ import pytest
 from scipy.constants import e as eC
 from scipy.constants import h
 
-import utils
-from ham import DisorderType, Hamiltonian
+from gsim import utils
+from gsim.ham import DisorderType, Hamiltonian
 
 FLUX_0 = h / eC
 
