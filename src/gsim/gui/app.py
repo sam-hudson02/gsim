@@ -309,9 +309,19 @@ def show_result(name: str) -> None:
         if name not in runner.OWN_FIELD_AXIS:  # those maps span a range of B_x
             alt += f" at B_x = {frames[0].label}"
     else:
+        fps = st.number_input(
+            "Playback speed (frames per second)",
+            min_value=1,
+            max_value=60,
+            value=24,
+            step=1,
+            key=f"fps.{name}",
+            help="Used by the play button. Large frames may play slower than this.",
+        )
         fig = charts.animated(
             [charts.chart(name, f.result, table) for f in frames],
             [f.label for f in frames],
+            fps=fps,
         )
         alt = f"{model.TABS[name]} for B_x from {frames[0].label} to {frames[-1].label}"
     st.plotly_chart(fig, key=f"chart.{name}", config=CHART_CONFIG, alt=alt)
@@ -387,6 +397,7 @@ def show_cuts(name: str, frames) -> None:
             fig = charts.animated(
                 [charts.ldos_cuts(f.result, chosen) for f in frames],
                 [f.label for f in frames],
+                fps=st.session_state.get(f"fps.{name}", 24),
             )
         st.plotly_chart(
             fig,

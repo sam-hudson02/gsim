@@ -318,7 +318,12 @@ def chart(name: str, result, table) -> go.Figure:
     return BUILDERS[name](result, table)
 
 
-def animated(figs: list[go.Figure], labels: list[str], prefix: str = "B<sub>x</sub> = ") -> go.Figure:
+def animated(
+    figs: list[go.Figure],
+    labels: list[str],
+    prefix: str = "B<sub>x</sub> = ",
+    fps: float = 24.0,
+) -> go.Figure:
     """
     One figure holding every frame of a sweep, with Plotly's own slider
     (and play/pause) to move between them.
@@ -333,6 +338,9 @@ def animated(figs: list[go.Figure], labels: list[str], prefix: str = "B<sub>x</s
         figs: One chart per frame, from chart() or ldos_cuts().
         labels: Slider label per frame, e.g. "43.94 T (soliton)".
         prefix: Shown before the current label.
+        fps: Frames per second when playing. This is a target: Plotly
+            cannot draw large frames (big heatmaps, many points) faster than
+            the browser renders them.
     """
     base = go.Figure(figs[0])
     _shared_ranges(base, figs)
@@ -345,10 +353,16 @@ def animated(figs: list[go.Figure], labels: list[str], prefix: str = "B<sub>x</s
         )
         for i, fig in enumerate(figs)
     ]
-    # Heatmaps are not tweened, so redraw; zero duration makes it instant.
-    animate = {"mode": "immediate", "frame": {"duration": 0, "redraw": True},
+    # Full redraw: without it Plotly skips each frame's layout, so the title
+    # naming the field would not change, and heatmaps would not update.
+    redraw = True
+    animate = {"mode": "immediate", "frame": {"duration": 0, "redraw": redraw},
                "transition": {"duration": 0}}
-    play = {**animate, "frame": {"duration": 300, "redraw": True}, "fromcurrent": True}
+    play = {
+        **animate,
+        "frame": {"duration": round(1000 / fps), "redraw": redraw},
+        "fromcurrent": True,
+    }
     base.update_layout(
         height=base.layout.height + 90,
         margin={"b": 10},

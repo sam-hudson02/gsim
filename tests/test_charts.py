@@ -154,3 +154,18 @@ def test_animated_heatmaps_share_one_colour_scale():
     top = np.sqrt(b.ldos.max())
     assert fig.data[0].zmax == pytest.approx(top)
     assert all(f.data[0].zmax == pytest.approx(top) for f in fig.frames)
+
+
+def test_animated_play_speed():
+    figs = [charts.band_structure(bands()) for _ in range(2)]
+    play = charts.animated(figs, ["a", "b"]).layout.updatemenus[0].buttons[0].args[1]
+    assert play["frame"]["duration"] == 42  # 24 fps by default
+    slow = charts.animated(figs, ["a", "b"], fps=10).layout.updatemenus[0].buttons[0].args[1]
+    assert slow["frame"]["duration"] == 100
+
+
+def test_animated_redraws_so_titles_and_heatmaps_change():
+    m = ldos_map("fault", (None, 0))
+    for fig in (charts.animated([charts.ldos_fault(m)] * 2, ["a", "b"]),
+                charts.animated([charts.band_structure(bands())] * 2, ["a", "b"])):
+        assert fig.layout.updatemenus[0].buttons[0].args[1]["frame"]["redraw"] is True
