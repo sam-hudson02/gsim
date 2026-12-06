@@ -226,3 +226,19 @@ def test_malformed_override(bad):
 def test_override_through_non_table():
     with pytest.raises(ConfigError, match="hamiltonian.n is not a table"):
         apply_override({"hamiltonian": {"n": 3}}, "hamiltonian.n.x=1")
+
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("[hamiltonian]\nn = 4\n[ldos_field]\nlayer = 4", "ldos_field.layer"),
+        ("[hamiltonian]\nn = 4\n[ldos_fault]\nlayers = [3]", r"ldos_fault.layers\[0\]"),
+        ("[ldos_field]\nbx_min = 5\nbx_max = 5", "ldos_field.bx_max"),
+        ("[ldos_fault]\ntemperature = -1", "ldos_fault.temperature"),
+        ("[ldos_field]\nbroadening = 0", "ldos_field.broadening"),
+    ],
+)
+def test_ldos_tables_validated(text, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_config(text)

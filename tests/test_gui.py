@@ -168,6 +168,7 @@ def test_every_tab_computes(name):
         "energy_gap.samples": 2,
         "evals_comparison.samples": 2,
         "evals_comparison.passes": 2,
+        **LDOS_SMALL,
     }
     at = app(**SMALL, **small)
     button(at, f"run.{name}").click().run()
@@ -410,3 +411,60 @@ def test_workers_start_without_running_main(tmp_path, monkeypatch):
         workers.shutdown()
     assert not workers.broken
     assert not marker.exists()
+
+
+# --- LDOS tabs ------------------------------------------------------------------
+
+LDOS_SMALL = {
+    "ldos_field.steps": 21, "ldos_field.bx_steps": 2, "ldos_field.energy_range": 50.0,
+    "ldos_fault.steps": 21, "ldos_fault.energy_range": 50.0,
+}
+
+
+def test_ldos_state_round_trips():
+    cfg = build_config(
+        {
+            "hamiltonian": {"n": 6},
+            "ldos_field": {"bx_min": 10.0, "bx_max": 30.0, "bx_steps": 3, "layer": 2},
+            "ldos_fault": {"layers": [1, 3], "include_pristine": False, "temperature": 1.5},
+        }
+    )
+    back = model.config_from_state(model.state_from_config(cfg), ["ldos_field", "ldos_fault"])
+    assert back.ldos_field == cfg.ldos_field
+    assert back.ldos_fault == cfg.ldos_fault
+
+
+def test_ldos_fault_layers_text_must_be_numbers():
+    state = model.state_from_config(model.defaults())
+    state["ldos_fault.layers"] = "1, deep"
+    with pytest.raises(ConfigError, match="ldos_fault.layers"):
+        model.config_from_state(state, ["ldos_fault"])
+
+
+def test_ldos_field_is_one_frame_even_in_a_sweep(pool):
+    cfg = model.config_from_state(
+        sweep_state(**{"sweep.steps": 3, **LDOS_SMALL}), ["ldos_field"]
+    )
+    calls = []
+    result = frames.render_frames(
+        cfg, "ldos_field", workers=pool, progress=lambda d, t, text: calls.append(text)
+    )
+    assert len(result) == 1
+    assert any("2 of 2 columns" in text for text in calls)  # columns reported
+
+
+def test_ldos_fault_sweep_gives_one_map_per_field():
+    cfg = model.config_from_state(
+        sweep_state(**{"sweep.steps": 2, **LDOS_SMALL, "ldos_fault.layers": "1"}),
+        ["ldos_fault"],
+    )
+    result = frames.render_frames(cfg, "ldos_fault")
+    assert [f.bx for f in result] == [0.0, 40.0]
+
+
+def test_ldos_layer_clamped_when_stack_shrinks():
+    at = app(**{"hamiltonian.n": 8, "ldos_field.layer": 7})
+    at.session_state["hamiltonian.n"] = 4
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["ldos_field.layer"] == 3

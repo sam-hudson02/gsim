@@ -2,8 +2,9 @@
 
 Simulations of rhombohedral multilayer graphene, with optional Bernal stacking
 faults, in an in-plane magnetic field: band structures, edge-state
-probability densities, energy gaps under disorder, density of states and
-trigonal warping.
+probability densities, energy gaps under disorder, density of states,
+trigonal warping, and the local density of states an STM tip would measure
+on one layer, mapped against field or stacking-fault position.
 
 ## Install
 
@@ -21,6 +22,7 @@ every option with its default.
 gsim run configs/example.toml                      # every calculation in the config
 gsim run configs/*.toml                            # several configs
 gsim run configs/example.toml --only dos --set dos.r=10 --out results/
+gsim run configs/example.toml -j 8                 # 8 worker processes for LDOS maps
 gsim check configs/example.toml                    # validate without running
 gsim --help
 ```

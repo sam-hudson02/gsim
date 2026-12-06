@@ -161,6 +161,63 @@ class TrigWarpConfig:
 
 
 @dataclass
+class LdosSettings:
+    """Shared by the LDOS maps; see Simulation.ldos."""
+
+    energy_range: float = 100.0  # meV, either side of zero
+    steps: int = 401
+    layer: int = 0  # layer under the STM tip; 0 is the outer layer on one side
+    broadening: float = 2.0  # meV, Gaussian standard deviation
+    temperature: float = 4.2  # K
+    r: int = 1  # disorder realisations to average
+    max_q_qc: float | None = None
+    q_steps: int | None = None
+
+    def validate(self, path: str) -> None:
+        _positive(path, "energy_range", self.energy_range)
+        _positive(path, "broadening", self.broadening)
+        _positive(path, "r", self.r)
+        _non_negative(path, "temperature", self.temperature)
+        if self.steps < 2:
+            raise ConfigError(f"{path}.steps: must be at least 2, got {self.steps}")
+        if self.layer < 0:
+            raise ConfigError(f"{path}.layer: must be >= 0, got {self.layer}")
+        if self.max_q_qc is not None:
+            _positive(path, "max_q_qc", self.max_q_qc)
+        if self.q_steps is not None and self.q_steps < 2:
+            raise ConfigError(f"{path}.q_steps: must be at least 2, got {self.q_steps}")
+
+
+@dataclass
+class LdosFieldConfig(LdosSettings):
+    """LDOS against B_x. Runs once over its own field range; ignores [sweep]."""
+
+    bx_min: float = 0.0  # T
+    bx_max: float = 100.0  # T
+    bx_steps: int = 21
+
+    def validate(self, path: str) -> None:
+        super().validate(path)
+        if self.bx_steps < 2:
+            raise ConfigError(f"{path}.bx_steps: must be at least 2, got {self.bx_steps}")
+        if self.bx_max <= self.bx_min:
+            raise ConfigError(
+                f"{path}.bx_max: must be greater than bx_min ({self.bx_min}), got {self.bx_max}"
+            )
+
+
+@dataclass
+class LdosFaultConfig(LdosSettings):
+    """LDOS against stacking-fault position, at each B_x of the run."""
+
+    layers: list[int] = field(default_factory=list)  # fault positions m; empty: all
+    include_pristine: bool = True  # add a column with no fault
+
+    def validate(self, path: str) -> None:
+        super().validate(path)
+
+
+@dataclass
 class OutputConfig:
     dir: str = "./plots"
     dpi: int = 300  # raster resolution; also used for rasterised layers in pdf/svg
@@ -183,6 +240,8 @@ class Config:
     prob_edge: ProbEdgeConfig | None = None
     evals_comparison: EvalsComparisonConfig | None = None
     trig_warp: TrigWarpConfig | None = None
+    ldos_field: LdosFieldConfig | None = None
+    ldos_fault: LdosFaultConfig | None = None
 
     def validate(self, path: str = "") -> None:
         # Checks that involve more than one table.
@@ -194,6 +253,20 @@ class Config:
                     f"trig_warp.band_index: must be in [0, {2 * n - 1}] for n={n}, "
                     f"got {self.trig_warp.band_index}"
                 )
+        for name in ("ldos_field", "ldos_fault"):
+            table = getattr(self, name)
+            if table is not None and table.layer >= n:
+                raise ConfigError(
+                    f"{name}.layer: must be in [0, {n - 1}] for n={n}, got {table.layer}"
+                )
+        if self.ldos_fault is not None:
+            if n < 2:
+                raise ConfigError(f"ldos_fault: needs hamiltonian.n >= 2, got {n}")
+            for i, m in enumerate(self.ldos_fault.layers):
+                if not 0 <= m <= n - 2:
+                    raise ConfigError(
+                        f"ldos_fault.layers[{i}]: must be in [0, {n - 2}] for n={n}, got {m}"
+                    )
         if names and n < 2:
             raise ConfigError(
                 f"sweep.bx: field thresholds need hamiltonian.n >= 2, got {n}"
@@ -222,6 +295,8 @@ CALCULATIONS = (
     "prob_edge",
     "evals_comparison",
     "trig_warp",
+    "ldos_field",
+    "ldos_fault",
 )
 
 

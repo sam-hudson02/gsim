@@ -154,3 +154,28 @@ def test_output_format_pdf(tmp_path):
     written = runner.run(cfg, log=lambda _: None)
     assert written[0].suffix == ".pdf"
     assert written[0].read_bytes()[:5] == b"%PDF-"
+
+
+
+def test_ldos_maps_write_plots_once_field_map_ignores_sweep(tmp_path):
+    cfg = small_config(
+        tmp_path,
+        """
+        [sweep]
+        bx = [0, 30]
+        [ldos_field]
+        steps = 11
+        bx_steps = 2
+        energy_range = 50.0
+        [ldos_fault]
+        steps = 11
+        energy_range = 50.0
+        layers = [1]
+        """,
+    )
+    runner.run(cfg, log=lambda _: None, workers=1)
+    assert pngs(tmp_path) == [
+        "n_4_no_bernal/ldos/ldos_fault_Bx0.00_layer0_no_disorder.png",
+        "n_4_no_bernal/ldos/ldos_fault_Bx30.00_layer0_no_disorder.png",
+        "n_4_no_bernal/ldos/ldos_field_Bx0-100_layer0_no_disorder.png",
+    ]

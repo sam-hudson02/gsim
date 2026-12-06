@@ -129,3 +129,98 @@ def test_trig_warp_matches_point_by_point():
             np.testing.assert_allclose(tw.energies[i, j], solver.evals(), atol=1e-12)
     np.testing.assert_allclose(tw.qx, np.linspace(-1, 1, 5))
     assert tw.band_index == 4
+
+
+
+# --- Local density of states ---------------------------------------------
+
+LDOS_FAST = dict(energy_range=150.0, steps=151, broadening=5.0, temperature=0.0)
+
+
+def test_ldos_layers_sum_to_dos():
+    ham = Hamiltonian(n=4, mag=np.array([30.0, 0.0]))
+    sim = Simulation(ham)
+    kw = dict(LDOS_FAST, max_q_qc=3.0)
+    total = sum(sim.ldos(layer=l, **kw).ldos for l in range(ham.n))
+    g1 = ham.hop[1] * 1e3
+    dos = sim.dos(energy_range=150 / g1, steps=151, broadening=5 / g1, q_steps=601, max_q_qc=3.0)
+    reference = dos.dos / ham.hop[1]  # 1/(gamma_1 a^2) -> 1/(eV a^2)
+    assert np.max(np.abs(total - reference)) / reference.max() < 0.01
+
+
+def test_ldos_interpolation_converged():
+    import gsim.sim as sim_module
+
+    ham = Hamiltonian(n=4, bernal_fault=True, bernal_layer=1, mag=np.array([40.0, 0.0]))
+    coarse = Simulation(ham).ldos(**LDOS_FAST)
+    fine = Simulation(ham).ldos(**LDOS_FAST, q_steps=4 * 81)
+    assert np.max(np.abs(coarse.ldos - fine.ldos)) / fine.ldos.max() < 0.02
+    assert sim_module.COARSE_DQ_QC > 0
+
+
+def test_ldos_surface_peak_at_zero_energy():
+    r = Simulation(Hamiltonian(n=8)).ldos(energy_range=60.0, steps=121, broadening=2.0)
+    assert abs(r.energies[np.argmax(r.ldos)]) < 1.0
+
+
+def test_ldos_temperature_smears_peak():
+    ham = Hamiltonian(n=8)
+    cold = Simulation(ham).ldos(energy_range=60.0, steps=121, temperature=0.0)
+    hot = Simulation(ham).ldos(energy_range=60.0, steps=121, temperature=30.0)
+    assert hot.ldos.max() < cold.ldos.max()
+
+
+def test_ldos_rejects_layer_outside_stack():
+    with pytest.raises(ValueError, match="layer"):
+        Simulation(Hamiltonian(n=4)).ldos(layer=4)
+
+
+def test_ldos_maps_leave_hamiltonian_unchanged():
+    ham = Hamiltonian(n=4, bernal_fault=True, bernal_layer=1, mag=np.array([5.0, 1.0]))
+    before = ham.matrix().copy()
+    sim = Simulation(ham)
+    sim.ldos_field_map([0.0, 20.0], **LDOS_FAST)
+    sim.ldos_fault_map([None, 0, 2], **LDOS_FAST)
+    np.testing.assert_array_equal(ham.matrix(), before)
+
+
+def test_ldos_fault_map_columns_match_single_runs():
+    ham = Hamiltonian(n=4)
+    m = Simulation(ham).ldos_fault_map([None, 1], **LDOS_FAST)
+    assert m.values == (None, 1) and m.ldos.shape == (2, 151)
+    np.testing.assert_allclose(m.ldos[0], Simulation(Hamiltonian(n=4)).ldos(**LDOS_FAST).ldos)
+    faulted = Hamiltonian(n=4, bernal_fault=True, bernal_layer=1)
+    np.testing.assert_allclose(m.ldos[1], Simulation(faulted).ldos(**LDOS_FAST).ldos)
+
+
+def test_ldos_field_map_thresholds_in_range():
+    ham = Hamiltonian(n=6)
+    m = Simulation(ham).ldos_field_map([0.0, 500.0], **LDOS_FAST)  # soliton ~431 T
+    from gsim import utils
+
+    assert m.thresholds == {"soliton_threshold": pytest.approx(utils.soliton_threshold(ham))}
+
+
+def test_ldos_map_in_processes_matches_serial_with_seed():
+    from concurrent.futures import ProcessPoolExecutor
+
+    def run(executor):
+        ham = Hamiltonian(n=4, disorder_type=DisorderType.ONSITE, disorder_strength=0.02)
+        np.random.seed(7)
+        return Simulation(ham).ldos_field_map([0.0, 20.0], executor=executor, **LDOS_FAST)
+
+    serial = run(None)
+    with ProcessPoolExecutor(2) as pool:
+        parallel = run(pool)
+    np.testing.assert_allclose(parallel.ldos, serial.ldos)
+
+
+def test_update_fault_moves_and_removes_fault():
+    ham = Hamiltonian(n=5)
+    ham.update_fault(2)
+    assert ham.bernal_fault and ham.bernal_layer == 2
+    np.testing.assert_array_equal(
+        ham.matrix(), Hamiltonian(n=5, bernal_fault=True, bernal_layer=2).matrix()
+    )
+    ham.update_fault(None)
+    np.testing.assert_array_equal(ham.matrix(), Hamiltonian(n=5).matrix())

@@ -59,15 +59,10 @@ def soliton_collision_threshold(ham: Hamiltonian) -> float:
     Returns:
         float: The threshold magnetic field in Tesla.
     """
-    print(
-        f"Calculating soliton collision threshold for Bernal layer {ham.bernal_layer} and total layers {ham.n}"
-    )
     layer_offset = (ham.bernal_layer + 1) - ((ham.n - 1) / 2)
     layer_position = layer_offset * ham.d
-    print(f"Layer offset from center: {layer_offset}")
     num = FLUX_QUANTUM * ham.qc
     denom = np.abs(layer_position * 2 * np.pi)
-    print(f"Numerator: {num:.2e}, Denominator: {denom:.2e}")
     return num / denom
 
 

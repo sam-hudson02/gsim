@@ -24,6 +24,8 @@ TABS = {
     "dos": "Density of states",
     "energy_gap": "Energy gap",
     "evals_comparison": "Eigenvalues vs disorder",
+    "ldos_field": "LDOS vs field",
+    "ldos_fault": "LDOS vs fault",
 }
 
 # Lighter than the schema defaults, so a first click returns in seconds.
@@ -33,16 +35,25 @@ QUICK_DEFAULTS = {
     "dos": {"q_steps": 201, "steps": 400},
     "energy_gap": {"samples": 100},
     "evals_comparison": {"max_disorder_strength": 0.2, "samples": 50, "passes": 50},
+    "ldos_field": {"steps": 301, "bx_steps": 11},
+    "ldos_fault": {"steps": 301},
 }
 
+# Settings shared by the two LDOS maps. Their q-grid settings (max_q_qc,
+# q_steps) are left to the automatic defaults.
+LDOS_KEYS = ("energy_range", "steps", "layer", "broadening", "temperature", "r")
+
 # Widget keys per calculation table: plain scalar fields, one widget each.
-# band_index and max_q_qc need converting and are handled separately.
+# band_index, ldos_fault.layers and dos.max_q_qc need converting and are
+# handled separately.
 TABLE_KEYS = {
     "band_structure": ("samples", "max_qx_qc", "hitrate"),
     "prob_edge": ("start", "end"),
     "dos": ("energy_range", "steps", "r", "q_steps", "broadening"),
     "energy_gap": ("max_disorder_strength", "samples"),
     "evals_comparison": ("max_disorder_strength", "samples", "passes"),
+    "ldos_field": (*LDOS_KEYS, "bx_min", "bx_max", "bx_steps"),
+    "ldos_fault": (*LDOS_KEYS, "include_pristine"),
 }
 assert set(TABLE_KEYS) == set(TABS)
 
@@ -120,6 +131,7 @@ def state_from_config(cfg: Config) -> dict[str, Any]:
     state["band_structure.band_index"] = ", ".join(
         str(i) for i in tables["band_structure"].band_index
     )
+    state["ldos_fault.layers"] = ", ".join(str(m) for m in tables["ldos_fault"].layers)
     return state
 
 
@@ -180,6 +192,14 @@ def config_from_state(state: Mapping[str, Any], names: Iterable[str] = ()) -> Co
             except ValueError:
                 raise ConfigError(
                     "band_structure.band_index: expected whole numbers separated by commas"
+                ) from None
+        if name == "ldos_fault":
+            text = state["ldos_fault.layers"].replace(",", " ").split()
+            try:
+                table["layers"] = [int(t) for t in text]
+            except ValueError:
+                raise ConfigError(
+                    "ldos_fault.layers: expected whole numbers separated by commas"
                 ) from None
         if name == "dos" and not state["dos.auto_q"]:
             table["max_q_qc"] = state["dos.max_q_qc"]
@@ -278,9 +298,14 @@ def thresholds(cfg: Config) -> dict[str, float | None]:
     return out
 
 
-def render(cfg: Config, name: str, dpi: int = 200) -> Rendered:
-    """Compute one calculation at hamiltonian.mag and render it as PNG."""
-    fig, path = runner.compute(cfg, name)
+def render(
+    cfg: Config, name: str, dpi: int = 200, executor=None, progress=None
+) -> Rendered:
+    """
+    Compute one calculation at hamiltonian.mag and render it as PNG.
+    executor and progress go to runner.compute (LDOS maps only).
+    """
+    fig, path = runner.compute(cfg, name, executor=executor, progress=progress)
     return Rendered(png=_to_bytes(fig, "png", dpi), stem=PurePath(path).stem)
 
 

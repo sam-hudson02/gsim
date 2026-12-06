@@ -13,6 +13,7 @@ from gsim import plotting
 from gsim.plotting.style import FONT, NEUTRAL, SERIES, format_number, sci
 from gsim.ham import DisorderType, Hamiltonian
 from gsim.results import (
+    LdosMap,
     BandStructure,
     DensityOfStates,
     EnergyGapSweep,
@@ -96,7 +97,22 @@ def all_plots():
             TrigWarp(info=info, qx=qx, qy=qx, energies=trig_energies, band_index=N),
             ax=ax,
         ),
+        "ldos_field_map": lambda ax=None: plotting.plot_ldos_field_map(
+            make_ldos_map("bx", (0.0, 50.0, 100.0), {"soliton_threshold": 60.0}), ax=ax
+        ),
+        "ldos_fault_map": lambda ax=None: plotting.plot_ldos_fault_map(
+            make_ldos_map("fault", (None, 0, 1, 2)), ax=ax
+        ),
     }
+
+
+def make_ldos_map(axis, values, thresholds=None) -> LdosMap:
+    energies = np.linspace(-50, 50, 21)
+    ldos = np.exp(-(energies[None, :] / 10) ** 2) * (1 + np.arange(len(values)))[:, None]
+    return LdosMap(
+        info=make_info(), axis=axis, values=values, energies=energies, ldos=ldos,
+        layer=0, broadening=2.0, temperature=4.2, thresholds=thresholds or {},
+    )
 
 
 @pytest.mark.parametrize("name", list(all_plots()))
@@ -452,6 +468,8 @@ def test_plot_uses_house_font_even_on_callers_axes(name):
 def test_plot_has_no_title_and_labels_the_field(name):
     if name in ("psi", "prob_dist"):
         pytest.skip("single-state plots take a RunInfo; covered below")
+    if name == "ldos_field_map":
+        pytest.skip("B_x is the x axis of this map")
     ax = all_plots()[name]().axes[0]
     assert ax.get_title() == ""
     assert any(t.startswith("$B_x") for t in annotations(ax))
@@ -512,3 +530,41 @@ def test_vector_output(tmp_path, ext):
 def test_path_functions_take_extension():
     bands = make_bands()
     assert plotting.band_structure_path(bands, ext="pdf").endswith(".pdf")
+
+
+
+# --- LDOS maps -----------------------------------------------------------
+
+
+def test_ldos_field_map_marks_thresholds_in_range():
+    fig = plotting.plot_ldos_field_map(
+        make_ldos_map("bx", (0.0, 50.0, 100.0), {"soliton_threshold": 60.0})
+    )
+    ax = fig.axes[0]
+    assert any(t.get_text().strip() == "soliton" for t in ax.texts)
+    assert ax.get_ylabel() == r"$E$ (meV)"
+    assert len(fig.axes) == 2  # map and colourbar
+
+
+def test_ldos_fault_map_labels_columns():
+    fig = plotting.plot_ldos_fault_map(make_ldos_map("fault", (None, 0, 1, 2)))
+    labels = [t.get_text() for t in fig.axes[0].get_xticklabels()]
+    assert labels == ["none", "0", "1", "2"]
+
+
+def test_ldos_maps_reject_the_wrong_axis():
+    with pytest.raises(ValueError, match="field map"):
+        plotting.plot_ldos_field_map(make_ldos_map("fault", (0, 1)))
+    with pytest.raises(ValueError, match="fault map"):
+        plotting.plot_ldos_fault_map(make_ldos_map("bx", (0.0, 1.0)))
+
+
+def test_ldos_paths():
+    m = make_ldos_map("bx", (0.0, 50.0, 100.0))
+    assert plotting.ldos_field_map_path(m, "out").endswith(
+        "/ldos/ldos_field_Bx0-100_layer0_no_disorder.png"
+    )
+    f = make_ldos_map("fault", (None, 1))
+    assert plotting.ldos_fault_map_path(f, "out", "pdf").endswith(
+        "/ldos/ldos_fault_Bx25.00_layer0_no_disorder.pdf"
+    )

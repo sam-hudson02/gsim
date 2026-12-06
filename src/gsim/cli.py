@@ -60,9 +60,9 @@ def _load(config_path: Path, overrides: tuple[str, ...], out: Path | None = None
     return cfg
 
 
-def _run(cfg: Config, only: list[str] | None) -> None:
+def _run(cfg: Config, only: list[str] | None, workers: int | None = None) -> None:
     try:
-        written = runner.run(cfg, only=only, log=click.echo)
+        written = runner.run(cfg, only=only, log=click.echo, workers=workers)
     except ValueError as e:
         raise click.ClickException(str(e)) from None
     if written:
@@ -96,7 +96,13 @@ def cli() -> None:
 )
 @set_option
 @out_option
-def run(config_paths, only, overrides, out):
+@click.option(
+    "-j",
+    "--workers",
+    type=click.IntRange(min=1),
+    help="Worker processes for the LDOS maps. Default: GSIM_WORKERS, else half the CPUs.",
+)
+def run(config_paths, only, overrides, out, workers):
     """
     Run every calculation in each CONFIG over its B_x sweep and save the plots.
 
@@ -107,7 +113,7 @@ def run(config_paths, only, overrides, out):
     for path, cfg in zip(config_paths, configs):
         if len(configs) > 1:
             click.echo(f"== {path}")
-        _run(cfg, [n.replace("-", "_") for n in only] or None)
+        _run(cfg, [n.replace("-", "_") for n in only] or None, workers)
 
 
 def _make_single(name: str) -> click.Command:
