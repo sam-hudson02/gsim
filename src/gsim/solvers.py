@@ -25,23 +25,14 @@ class Solver:
     def evals(self) -> np.ndarray:
         return np.linalg.eigvalsh(self.ham.matrix())
 
-    def evals_at(
-        self, qx: np.ndarray, qy: np.ndarray, chunk: int = 2048
-    ) -> np.ndarray:
+    def _affine_parts(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
-        Eigenvalues at many momenta at once, without changing ham.q.
+        (H0, Hx, Hy) with H(q) = H0 + qx * Hx + qy * Hy, q in 1/m.
 
-        Every q-dependent term of the Hamiltonian is affine in q, so
-        H(q) = H0 + qx * Hx + qy * Hy exactly. H0, Hx and Hy are built once
-        and the matrices are diagonalised in batches.
-        Args:
-            qx, qy: Momenta in 1/m, any matching shape.
-            chunk: Matrices per batch, to bound memory use.
-        Returns:
-            np.ndarray: Eigenvalues in eV, shape qx.shape + (2n,), ascending.
+        Every q-dependent term of the Hamiltonian is affine in q, so three
+        evaluations fix it exactly. ham.q is restored afterwards.
         """
         ham = self.ham
-        qx, qy = np.broadcast_arrays(np.asarray(qx, float), np.asarray(qy, float))
         saved_q = ham.q
         scale = ham.qc
         try:
@@ -50,18 +41,70 @@ class Solver:
             hy = (ham.update_q(np.array([0.0, scale])) - h0) / scale
         finally:
             ham.update_q(saved_q)
+        return h0, hx, hy
 
+    def evals_at(
+        self, qx: np.ndarray, qy: np.ndarray, chunk: int = 2048
+    ) -> np.ndarray:
+        """
+        Eigenvalues at many momenta at once, without changing ham.q.
+
+        Uses H(q) = H0 + qx * Hx + qy * Hy (see _affine_parts): the three
+        matrices are built once and the matrices are diagonalised in batches.
+        Args:
+            qx, qy: Momenta in 1/m, any matching shape.
+            chunk: Matrices per batch, to bound memory use.
+        Returns:
+            np.ndarray: Eigenvalues in eV, shape qx.shape + (2n,), ascending.
+        """
+        h0, hx, hy = self._affine_parts()
+        qx, qy = np.broadcast_arrays(np.asarray(qx, float), np.asarray(qy, float))
         flat_x, flat_y = qx.ravel(), qy.ravel()
-        out = np.empty((flat_x.size, 2 * ham.n))
+        out = np.empty((flat_x.size, 2 * self.ham.n))
         for start in range(0, flat_x.size, chunk):
             sl = slice(start, start + chunk)
-            batch = (
-                h0
-                + flat_x[sl, None, None] * hx
-                + flat_y[sl, None, None] * hy
-            )
+            batch = h0 + flat_x[sl, None, None] * hx + flat_y[sl, None, None] * hy
             out[sl] = np.linalg.eigvalsh(batch)
-        return out.reshape(qx.shape + (2 * ham.n,))
+        return out.reshape(qx.shape + (2 * self.ham.n,))
+
+    def weights_at(
+        self,
+        qx: np.ndarray,
+        qy: np.ndarray,
+        sites: list[int],
+        chunk: int = 1024,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Eigenvalues at many momenta, and each eigenstate's weight on a set
+        of sites, sum over s in sites of |psi_s|^2.
+
+        The weight sums |psi|^2 per state, so for degenerate states the
+        total over the degenerate set does not depend on which basis the
+        eigensolver picked. Quantities built from it, such as a local
+        density of states, are therefore safe even where single
+        eigenvectors are not (e.g. the near-zero surface-state pair).
+        Args:
+            qx, qy: Momenta in 1/m, any matching shape.
+            sites: Matrix indices to sum over; layer i is sites 2i, 2i+1.
+            chunk: Matrices per batch, to bound memory use.
+        Returns:
+            (energies in eV, weights), both of shape qx.shape + (2n,).
+        """
+        h0, hx, hy = self._affine_parts()
+        qx, qy = np.broadcast_arrays(np.asarray(qx, float), np.asarray(qy, float))
+        flat_x, flat_y = qx.ravel(), qy.ravel()
+        size = 2 * self.ham.n
+        energies = np.empty((flat_x.size, size))
+        weights = np.empty((flat_x.size, size))
+        for start in range(0, flat_x.size, chunk):
+            sl = slice(start, start + chunk)
+            batch = h0 + flat_x[sl, None, None] * hx + flat_y[sl, None, None] * hy
+            evals, evecs = np.linalg.eigh(batch)
+            energies[sl] = evals
+            # evecs[p, site, state]: sum |amplitude|^2 over the chosen sites.
+            weights[sl] = (np.abs(evecs[:, sites, :]) ** 2).sum(axis=1)
+        shape = qx.shape + (size,)
+        return energies.reshape(shape), weights.reshape(shape)
 
     def evecs(self) -> np.ndarray:
         return self.eigh()[1]

@@ -64,3 +64,21 @@ end = 0
 # band_index = 20
 # points = 500         # grid points per q axis
 # max_q_qc = 1.5
+#
+# Local density of states on one layer, as an STM tip on it would measure
+# (dI/dV): broadened by `broadening` and by temperature. Energies in meV.
+#
+# [ldos_field]          # against B_x; runs once over its own range, ignores [sweep]
+# energy_range = 100.0  # meV either side of zero
+# steps = 401
+# layer = 0             # layer under the tip; 0 is the outer layer on one side
+# broadening = 2.0      # meV
+# temperature = 4.2     # K
+# r = 1                 # disorder realisations
+# bx_min = 0.0
+# bx_max = 100.0
+# bx_steps = 21
+#
+# [ldos_fault]          # against fault position, at each B_x of the run
+# layers = []           # fault between layers m and m+1; empty for every m
+# include_pristine = true

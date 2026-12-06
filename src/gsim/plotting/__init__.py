@@ -21,6 +21,12 @@ from gsim.plotting.prob_dist import (
     prob_dist_path,
 )
 from gsim.plotting.dos import plot_dos, dos_path
+from gsim.plotting.ldos import (
+    ldos_fault_map_path,
+    ldos_field_map_path,
+    plot_ldos_fault_map,
+    plot_ldos_field_map,
+)
 from gsim.plotting.evals_comparison import plot_evals_comparison, evals_comparison_path
 from gsim.plotting.trig_warp import find_local_extrema, plot_trig_warp, trig_warp_path
 

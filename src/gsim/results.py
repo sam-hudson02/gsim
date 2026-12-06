@@ -84,6 +84,42 @@ class DensityOfStates:
 
 
 @dataclass(frozen=True, eq=False)
+class LocalDensityOfStates:
+    """
+    Density of states on one layer, as an STM tip on that layer would see
+    it: broadened by disorder (Gaussian) and temperature (Fermi function).
+    """
+
+    info: RunInfo
+    energies: np.ndarray  # meV
+    ldos: np.ndarray  # 1 / (eV a^2), one spin and one valley
+    layer: int  # 0 is the outermost layer on one side of the stack
+    broadening: float  # Gaussian standard deviation, meV
+    temperature: float  # K
+
+
+@dataclass(frozen=True, eq=False)
+class LdosMap:
+    """
+    Local density of states on one layer for a series of systems, e.g. a
+    range of B_x or of stacking-fault positions. Row k of `ldos` belongs to
+    values[k].
+    """
+
+    info: RunInfo  # the system at the first value
+    axis: str  # "bx": values are B_x in T; "fault": fault layer m, None for no fault
+    values: tuple
+    energies: np.ndarray  # meV
+    ldos: np.ndarray  # shape (len(values), len(energies)), 1 / (eV a^2)
+    layer: int
+    broadening: float  # meV
+    temperature: float  # K
+    # Characteristic B_x values (T) inside the map's range, by name;
+    # empty for a fault map.
+    thresholds: dict[str, float]
+
+
+@dataclass(frozen=True, eq=False)
 class TrigWarp:
     info: RunInfo
     qx: np.ndarray  # in units of q_c

@@ -1,0 +1,14 @@
+# STM-style local density of states on the outer layer of a 20-layer stack
+# with a stacking fault: against in-plane field, and against fault position.
+#   gsim run configs/ldos.toml
+
+[hamiltonian]
+n = 20
+bernal_layer = 6
+
+[ldos_field]
+bx_min = 0.0
+bx_max = 200.0
+bx_steps = 21
+
+[ldos_fault]

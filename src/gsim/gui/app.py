@@ -12,6 +12,7 @@ import copy
 import numpy as np
 import streamlit as st
 
+from gsim import runner
 from gsim.config import Config, ConfigError, dumps, parse_config
 from gsim.gui import frames, model
 
@@ -66,8 +67,7 @@ def compute(cfg: Config, name: str, bar) -> list[model.Frame]:
         cfg.disorder.seed = int(np.random.default_rng().integers(2**31))
         cache = None
 
-    def progress(done: int, total: int, label: str) -> None:
-        text = f"{done} of {total} frames" + (f", last $B_x$ = {label}" if done else "")
+    def progress(done: int, total: int, text: str) -> None:
         bar.progress(done / total, text=text)
 
     pool = workers()
@@ -246,6 +246,44 @@ def tab_controls(name: str) -> None:
         with c[2]:
             number("Draws per strength", "evals_comparison.passes", min_value=1, step=10)
         st.caption("Uses the disorder type from the sidebar.")
+    elif name in ("ldos_field", "ldos_fault"):
+        with c[0]:
+            number("Energy range (meV)", f"{name}.energy_range", min_value=1.0, step=10.0,
+                   help="Energies from minus this to plus this, around zero.")
+            number("Energy points", f"{name}.steps", min_value=2, step=50)
+        with c[1]:
+            number("Broadening (meV)", f"{name}.broadening", min_value=0.05, step=0.5,
+                   format="%.2f", help="Gaussian width: disorder and instrument resolution.")
+            number("Temperature (K)", f"{name}.temperature", min_value=0.0, step=1.0,
+                   format="%.2f", help="Thermal smearing of the tunnelling spectrum.")
+        with c[2]:
+            top = max(0, st.session_state["hamiltonian.n"] - 1)
+            st.session_state[f"{name}.layer"] = min(st.session_state[f"{name}.layer"], top)
+            number("Layer under the tip", f"{name}.layer", min_value=0, max_value=top, step=1,
+                   help="0 is the outer layer on one side, N - 1 on the other.")
+            number("Disorder realisations", f"{name}.r", min_value=1, step=1)
+        if name == "ldos_field":
+            f = st.columns(3)
+            with f[0]:
+                number("From $B_x$ (T)", "ldos_field.bx_min", step=10.0, format="%.1f")
+            with f[1]:
+                number("To $B_x$ (T)", "ldos_field.bx_max", step=10.0, format="%.1f")
+            with f[2]:
+                number("Fields", "ldos_field.bx_steps", min_value=2, step=5)
+            st.caption(
+                "Sweeps its own $B_x$ range, with the sidebar's $B_y$ and stacking fault. "
+                "The sidebar's $B_x$ sweep does not apply."
+            )
+        else:
+            st.text_input(
+                "Fault positions $m$ (comma separated, blank for every position)",
+                key="ldos_fault.layers",
+            )
+            st.checkbox("Include a column with no fault", key="ldos_fault.include_pristine")
+            st.caption(
+                "Each column moves the fault; the sidebar's stacking fault does not apply. "
+                "Uses the sidebar's field, or each field of a sweep."
+            )
 
 
 @st.fragment
@@ -265,7 +303,10 @@ def show_result(name: str) -> None:
         )
     frame = frames[i]
     rendered = frame.rendered
-    st.image(rendered.png, width=600, alt=f"{model.TABS[name]} at B_x = {frame.label}")
+    alt = model.TABS[name]
+    if name not in runner.OWN_FIELD_AXIS:  # those maps span a range of B_x
+        alt += f" at B_x = {frame.label}"
+    st.image(rendered.png, width=600, alt=alt)
     with st.container(horizontal=True):
         st.download_button("PNG", rendered.png, f"{rendered.stem}.png", "image/png",
                            key=f"png.{name}", icon=":material/image:")

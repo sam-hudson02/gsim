@@ -278,6 +278,19 @@ class Hamiltonian:
         self.mag = mag
         return self._construct_matrix()
 
+    def update_fault(self, layer: int | None) -> np.ndarray:
+        """
+        Move the Bernal stacking fault to between layers `layer` and
+        `layer + 1`, or remove it with None, and reconstruct the matrix.
+        Any disorder already drawn is kept.
+        Returns:
+            np.ndarray: The updated Hamiltonian matrix.
+        """
+        self.bernal_fault = layer is not None
+        if layer is not None:
+            self.bernal_layer = layer
+        return self._construct_matrix()
+
     def update_disorder(
         self,
         disorder_type: DisorderType | None = None,

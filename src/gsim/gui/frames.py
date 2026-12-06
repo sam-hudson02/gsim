@@ -22,21 +22,13 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 
+from gsim import runner
 from gsim.config import Config, dumps, parse_config
+from gsim.parallel import default_workers
 from gsim.gui.model import Frame, Rendered, frame_config, frame_fields, render
 
+# progress(done, total, text): text is a ready-made status line.
 Progress = Callable[[int, int, str], None]
-
-
-def default_workers() -> int:
-    """
-    GSIM_WORKERS if set, else half the CPUs this process may use (at least
-    1). Half, because rendering gains little from hyperthreads and the
-    browser and server still need a core.
-    """
-    if env := os.environ.get("GSIM_WORKERS"):
-        return max(1, int(env))
-    return max(1, (os.process_cpu_count() or 2) // 2)
 
 
 def render_job(toml: str, name: str) -> Rendered:
@@ -119,6 +111,11 @@ class FrameCache:
         return len(self._items)
 
 
+def frame_text(done: int, total: int, label: str) -> str:
+    text = f"{done} of {total} frames"
+    return text + (f", last $B_x$ = {label}" if done and label else "")
+
+
 def render_frames(
     cfg: Config,
     name: str,
@@ -135,11 +132,18 @@ def render_frames(
         cache: Frames already computed are taken from here and new ones
             stored. None for runs that must not be reused, e.g. random
             disorder without a fixed seed.
-        progress: Called as progress(done, total, label) as frames finish,
-            first with done=0.
+        progress: Called as progress(done, total, text) as work finishes,
+            first with done=0. Counts frames, or for a single frame of a
+            calculation made of columns (runner.PARALLEL), its columns.
     Returns:
         Frames in increasing B_x, whatever order they finished in.
+
+    Calculations with their own B_x axis (runner.OWN_FIELD_AXIS) make one
+    frame, whatever the sweep. A single frame of a calculation in
+    runner.PARALLEL runs here with its columns spread over the workers.
     """
+    if name in runner.OWN_FIELD_AXIS:
+        cfg = frame_config(cfg, cfg.hamiltonian.mag[0])
     fields_ = frame_fields(cfg)
     tomls = [dumps(frame_config(cfg, bx)) for bx, _ in fields_]
     results: dict[int, Rendered] = {}
@@ -155,10 +159,23 @@ def render_frames(
         if cache is not None:
             cache.put((tomls[i], name), rendered)
         if progress is not None:
-            progress(len(results), total, fields_[i][1])
+            progress(len(results), total, frame_text(len(results), total, fields_[i][1]))
 
     if progress is not None:
-        progress(len(results), total, fields_[todo[0]][1] if todo else "")
+        progress(len(results), total, frame_text(len(results), total, ""))
+
+    if name in runner.PARALLEL and len(todo) == 1:
+        i = todo[0]
+
+        def columns(done_: int, total_: int) -> None:
+            if progress is not None:
+                progress(done_, total_, f"{done_} of {total_} columns")
+
+        pool = workers.pool if workers is not None and not workers.broken else None
+        try:
+            done(i, render(parse_config(tomls[i]), name, executor=pool, progress=columns))
+        except BrokenProcessPool:
+            workers.broken = True
 
     if workers is not None and not workers.broken and len(todo) > 1:
         try:
