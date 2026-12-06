@@ -106,6 +106,53 @@ class Solver:
         shape = qx.shape + (size,)
         return energies.reshape(shape), weights.reshape(shape)
 
+    def overlaps_at(
+        self,
+        qx: np.ndarray,
+        qy: np.ndarray,
+        sites: list[int],
+        probes: np.ndarray,
+        chunk: int = 1024,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Eigenvalues at many momenta, and |<probe_m | psi_n>|^2 for given
+        probe states that live on a few sites, e.g. the two sublattices of
+        the surface layer.
+
+        As with weights_at, summed over a degenerate set of states n this is
+        <probe|P|probe> with P the projector onto the set, so it does not
+        depend on the basis the eigensolver picked.
+        Args:
+            qx, qy: Momenta in 1/m, any matching shape.
+            sites: Matrix indices the probes live on, e.g. [0, 1] for layer 0.
+            probes: Probe amplitudes on those sites, shape
+                qx.shape + (len(sites), m) for m probe states per momentum.
+            chunk: Matrices per batch, to bound memory use.
+        Returns:
+            (energies in eV, shape qx.shape + (2n,);
+             overlaps, shape qx.shape + (m, 2n)).
+        """
+        h0, hx, hy = self._affine_parts()
+        qx, qy = np.broadcast_arrays(np.asarray(qx, float), np.asarray(qy, float))
+        flat_x, flat_y = qx.ravel(), qy.ravel()
+        flat_p = np.asarray(probes).reshape(flat_x.size, len(sites), -1)
+        size = 2 * self.ham.n
+        m = flat_p.shape[-1]
+        energies = np.empty((flat_x.size, size))
+        overlaps = np.empty((flat_x.size, m, size))
+        for start in range(0, flat_x.size, chunk):
+            sl = slice(start, start + chunk)
+            batch = h0 + flat_x[sl, None, None] * hx + flat_y[sl, None, None] * hy
+            evals, evecs = np.linalg.eigh(batch)
+            energies[sl] = evals
+            # <probe_m | psi_n> = sum over sites of conj(probe) * psi.
+            amp = np.einsum("psm,psn->pmn", flat_p[sl].conj(), evecs[:, sites, :])
+            overlaps[sl] = np.abs(amp) ** 2
+        return (
+            energies.reshape(qx.shape + (size,)),
+            overlaps.reshape(qx.shape + (m, size)),
+        )
+
     def evecs(self) -> np.ndarray:
         return self.eigh()[1]
 

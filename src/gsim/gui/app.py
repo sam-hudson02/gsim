@@ -284,6 +284,45 @@ def tab_controls(name: str) -> None:
                 "Each column moves the fault; the sidebar's stacking fault does not apply. "
                 "Uses the sidebar's field, or each field of a sweep."
             )
+    elif name in ("tunnelling_field", "tunnelling_fault"):
+        with c[0]:
+            number("Bias range (mV)", f"{name}.bias_range", min_value=1.0, step=10.0,
+                   help="Biases from minus this to plus this.")
+            number("Bias points", f"{name}.steps", min_value=3, step=50)
+        with c[1]:
+            number("Electrode to layer 0 (nm)", f"{name}.separation", min_value=0.1,
+                   step=0.33, format="%.2f",
+                   help="Through the hBN barrier: about 1.34 nm for three hBN layers.")
+            number("Electrode Fermi energy (meV)", f"{name}.electrode_fermi", step=10.0,
+                   format="%.1f", help="From the electrode's Dirac point; positive is n-doped.")
+        with c[2]:
+            number("Broadening (meV)", f"{name}.broadening", min_value=0.05, step=0.5,
+                   format="%.2f", help="Width of each resonance: disorder, lifetime, twist.")
+            number("Temperature (K)", f"{name}.temperature", min_value=0.0, step=1.0,
+                   format="%.2f")
+        number("Disorder realisations", f"{name}.r", min_value=1, step=1)
+        if name == "tunnelling_field":
+            f = st.columns(3)
+            with f[0]:
+                number("From $B_x$ (T)", "tunnelling_field.bx_min", step=5.0, format="%.1f")
+            with f[1]:
+                number("To $B_x$ (T)", "tunnelling_field.bx_max", step=5.0, format="%.1f")
+            with f[2]:
+                number("Fields", "tunnelling_field.bx_steps", min_value=2, step=5)
+            st.caption(
+                "Conductance for tunnelling from a graphene electrode across hBN into layer 0, "
+                "momentum conserved. Sweeps its own $B_x$ range; the sidebar sweep does not apply."
+            )
+        else:
+            st.text_input(
+                "Fault positions $m$ (comma separated, blank for every position)",
+                key="tunnelling_fault.layers",
+            )
+            st.checkbox("Include a column with no fault", key="tunnelling_fault.include_pristine")
+            st.caption(
+                "Conductance for tunnelling into layer 0 with the fault moved through the stack. "
+                "Uses the sidebar's field, or each field of a sweep."
+            )
 
 
 # Plotly toolbar: keep zoom, pan, reset and the image export; drop the logo.
@@ -325,7 +364,7 @@ def show_result(name: str) -> None:
         )
         alt = f"{model.TABS[name]} for B_x from {frames[0].label} to {frames[-1].label}"
     st.plotly_chart(fig, key=f"chart.{name}", config=CHART_CONFIG, alt=alt)
-    if name in ("ldos_field", "ldos_fault"):
+    if name in charts.CUTS:
         show_cuts(name, frames)
 
     # Downloads: the publication figure of one field, drawn when clicked.
@@ -371,8 +410,8 @@ def show_result(name: str) -> None:
 
 def show_cuts(name: str, frames) -> None:
     """
-    LDOS(E) for columns picked from the map, overlaid as lines; in a sweep,
-    with its own slider over the fields.
+    Columns picked from a map (LDOS or tunnelling), overlaid as lines; in a
+    sweep, with its own slider over the fields.
     """
     m = frames[0].result
     options = list(range(len(m.values)))
@@ -388,14 +427,14 @@ def show_cuts(name: str, frames) -> None:
             st.session_state[key] = picked
     chosen = st.multiselect(
         "Line cuts", options, format_func=labels.get, key=key,
-        help="LDOS against energy for the chosen columns of the map.",
+        help="The chosen columns of the map, overlaid as lines.",
     )
     if chosen:
         if len(frames) == 1:
-            fig = charts.ldos_cuts(m, chosen)
+            fig = charts.CUTS[name](m, chosen)
         else:
             fig = charts.animated(
-                [charts.ldos_cuts(f.result, chosen) for f in frames],
+                [charts.CUTS[name](f.result, chosen) for f in frames],
                 [f.label for f in frames],
                 fps=st.session_state.get(f"fps.{name}", 24),
             )
@@ -403,7 +442,7 @@ def show_cuts(name: str, frames) -> None:
             fig,
             key=f"cuts_chart.{name}",
             config=CHART_CONFIG,
-            alt=f"LDOS against energy for {len(chosen)} columns of the map",
+            alt=f"Line cuts through {len(chosen)} columns of the map",
         )
 
 

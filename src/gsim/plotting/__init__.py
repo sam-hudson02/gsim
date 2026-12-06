@@ -21,6 +21,12 @@ from gsim.plotting.prob_dist import (
     prob_dist_path,
 )
 from gsim.plotting.dos import plot_dos, dos_path
+from gsim.plotting.tunnelling import (
+    plot_tunnelling_fault_map,
+    plot_tunnelling_field_map,
+    tunnelling_fault_map_path,
+    tunnelling_field_map_path,
+)
 from gsim.plotting.ldos import (
     ldos_fault_map_path,
     ldos_field_map_path,

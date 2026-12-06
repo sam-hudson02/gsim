@@ -11,6 +11,10 @@ import numpy as np
 import plotly.graph_objects as go
 
 from gsim.plotting.style import NEUTRAL, REFERENCE, SEQUENTIAL_COLOURS, SERIES
+
+# Diverging scale for signed quantities (dI/dV): orange negative, blue
+# positive, near-white zero, as in plotting.tunnelling.
+DIVERGING = [[0, SERIES[1]], [0.5, "#f7f7f7"], [1, SERIES[0]]]
 from gsim.results import (
     BandStructure,
     DensityOfStates,
@@ -19,6 +23,7 @@ from gsim.results import (
     LdosMap,
     RunInfo,
     States,
+    TunnellingMap,
 )
 
 EPS = "ε/γ<sub>1</sub>"
@@ -268,18 +273,19 @@ def ldos_fault(m: LdosMap) -> go.Figure:
     )
 
 
-def column_label(m: LdosMap, index: int) -> str:
+def column_label(m, index: int) -> str:
+    """Label of one column of an LDOS or tunnelling map."""
     value = m.values[index]
     if m.axis == "bx":
         return f"B<sub>x</sub> = {number(float(value), 4)} T"
     return "no fault" if value is None else f"fault m = {value}"
 
 
-def ldos_cuts(m: LdosMap, indices: list[int]) -> go.Figure:
+def _cuts(m, rows: np.ndarray, x: np.ndarray, indices, x_title, y_title, hover_y, key):
     """
-    LDOS(E) of the chosen columns of a map, overlaid. Columns are an ordered
-    quantity (field, depth), so they take colours along the blue ramp, light
-    to dark, rather than unrelated hues; the no-fault column is grey.
+    Rows of a map, chosen by index, overlaid as lines. Columns are an
+    ordered quantity (field, depth), so they take colours along the blue
+    ramp, light to dark, rather than unrelated hues; no-fault is grey.
     """
     fig = go.Figure()
     ramp = SEQUENTIAL_COLOURS[2:]  # the lightest steps are too faint for lines
@@ -293,13 +299,63 @@ def ldos_cuts(m: LdosMap, indices: list[int]) -> go.Figure:
             colour = ramp[round(k * (len(ramp) - 1) / (len(ordered) - 1))]
         fig.add_trace(
             go.Scatter(
-                x=m.energies, y=m.ldos[i], mode="lines", name=column_label(m, i),
+                x=x, y=rows[i], mode="lines", name=column_label(m, i),
                 line={"color": colour, "width": 1.8},
-                hovertemplate="E = %{x:.2f} meV<br>LDOS = %{y:.4g}<extra>%{fullData.name}</extra>",
+                hovertemplate=f"%{{x:.2f}}<br>{hover_y} = %{{y:.4g}}<extra>%{{fullData.name}}</extra>",
             )
         )
     fig.update_layout(height=360)
-    return _base(fig, "E (meV)", f"LDOS ({LDOS_UNITS})", f"{m.axis}_cuts")
+    return _base(fig, x_title, y_title, key)
+
+
+def ldos_cuts(m: LdosMap, indices: list[int]) -> go.Figure:
+    """LDOS(E) of the chosen columns of an LDOS map."""
+    return _cuts(m, m.ldos, m.energies, indices, "E (meV)", f"LDOS ({LDOS_UNITS})",
+                 "LDOS", f"{m.axis}_cuts")
+
+
+def tunnelling_cuts(m: TunnellingMap, indices: list[int]) -> go.Figure:
+    """dI/dV(V) of the chosen columns of a tunnelling map."""
+    fig = _cuts(m, m.conductance, m.biases, indices, "V (mV)", "dI/dV (arb.)", "dI/dV",
+                f"tunnelling_{m.axis}_cuts")
+    _zero_line(fig)
+    return fig
+
+
+def _tunnelling_heatmap(m: TunnellingMap, x, x_hover: str) -> go.Heatmap:
+    top = float(np.abs(m.conductance).max()) or 1.0
+    return go.Heatmap(
+        x=x, y=m.biases, z=m.conductance.T, colorscale=DIVERGING,
+        zmid=0, zmin=-top, zmax=top,
+        colorbar={"title": {"text": "dI/dV<br>(arb.)", "side": "right"},
+                  "exponentformat": "power"},
+        hovertemplate=f"{x_hover}<br>V = %{{y:.1f}} mV<br>dI/dV = %{{z:.3g}}<extra></extra>",
+    )
+
+
+def _tunnelling_note(m: TunnellingMap) -> str:
+    return (
+        f"d = {number(m.separation, 3)} nm, E<sub>F</sub> = {number(m.electrode_fermi, 3)} meV, "
+        f"σ = {number(m.broadening, 3)} meV"
+    )
+
+
+def tunnelling_field(m: TunnellingMap) -> go.Figure:
+    fig = go.Figure(_tunnelling_heatmap(m, list(m.values), "B<sub>x</sub> = %{x:.2f} T"))
+    for name, value in sorted(m.thresholds.items(), key=lambda kv: kv[1]):
+        fig.add_vline(
+            x=value, line={"color": "#4d4d4d", "width": 1, "dash": "dash"},
+            annotation_text=THRESHOLD_NAMES[name], annotation_position="top left",
+        )
+    return _base(fig, "B<sub>x</sub> (T)", "V (mV)", "tunnelling_field", _tunnelling_note(m))
+
+
+def tunnelling_fault(m: TunnellingMap) -> go.Figure:
+    labels = [fault_label(v) for v in m.values]
+    fig = go.Figure(_tunnelling_heatmap(m, labels, "fault m = %{x}"))
+    fig.update_xaxes(type="category")
+    return _base(fig, "Fault between layers m and m+1", "V (mV)", "tunnelling_fault",
+                 f"{field_text(m.info)}, {_tunnelling_note(m)}")
 
 
 BUILDERS = {
@@ -310,6 +366,16 @@ BUILDERS = {
     "evals_comparison": lambda r, c: evals_comparison(r),
     "ldos_field": lambda r, c: ldos_field(r),
     "ldos_fault": lambda r, c: ldos_fault(r),
+    "tunnelling_field": lambda r, c: tunnelling_field(r),
+    "tunnelling_fault": lambda r, c: tunnelling_fault(r),
+}
+
+# Map tabs and the chart of their line cuts.
+CUTS = {
+    "ldos_field": ldos_cuts,
+    "ldos_fault": ldos_cuts,
+    "tunnelling_field": tunnelling_cuts,
+    "tunnelling_fault": tunnelling_cuts,
 }
 
 
@@ -439,14 +505,21 @@ def _shared_ranges(base: go.Figure, figs: list[go.Figure]) -> None:
 
 
 def _shared_colour(base: go.Figure, figs: list[go.Figure]) -> None:
-    """One colour scale for every frame's heatmap, from the largest LDOS."""
-    top = max(
-        (float(np.max(t.customdata)) for f in figs for t in f.data
-         if isinstance(t, go.Heatmap)),
-        default=None,
-    )
-    if top is None:
+    """
+    One colour scale for every frame's heatmap: from the largest LDOS for
+    the sqrt-scaled LDOS maps, symmetric about zero for diverging ones.
+    """
+    heatmaps = [t for f in figs for t in f.data if isinstance(t, go.Heatmap)]
+    if not heatmaps:
         return
+    if heatmaps[0].zmid is not None:  # diverging
+        top = max(float(np.abs(np.asarray(t.z)).max()) for t in heatmaps) or 1.0
+        for fig in [base, *figs]:
+            for t in fig.data:
+                if isinstance(t, go.Heatmap):
+                    t.zmin, t.zmax = -top, top
+        return
+    top = max(float(np.max(t.customdata)) for t in heatmaps)
     colourbar = _sqrt_colourbar(np.array([top]))
     for fig in [base, *figs]:
         for t in fig.data:
