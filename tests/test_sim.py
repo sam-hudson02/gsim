@@ -224,3 +224,10 @@ def test_update_fault_moves_and_removes_fault():
     )
     ham.update_fault(None)
     np.testing.assert_array_equal(ham.matrix(), Hamiltonian(n=5).matrix())
+
+
+def test_ldos_all_layers_is_sum_of_layers():
+    sim = Simulation(Hamiltonian(n=3, mag=np.array([20.0, 0.0])))
+    total = sim.ldos(layer=None, **LDOS_FAST).ldos
+    parts = sum(sim.ldos(layer=l, **LDOS_FAST).ldos for l in range(3))
+    np.testing.assert_allclose(total, parts, rtol=1e-9, atol=1e-12)

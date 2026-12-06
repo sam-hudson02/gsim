@@ -197,7 +197,7 @@ class Simulation:
         self,
         energy_range: float = 100.0,
         steps: int = 401,
-        layer: int = 0,
+        layer: int | None = 0,
         broadening: float = 2.0,
         temperature: float = 4.2,
         r: int = 1,
@@ -220,7 +220,9 @@ class Simulation:
             energy_range: Energies from -energy_range to +energy_range, meV.
             steps: Number of energy points.
             layer: Layer under the tip; 0 is the outer layer on one side,
-                n - 1 the outer layer on the other.
+                n - 1 the outer layer on the other. None sums every layer:
+                the total DOS in meV units, which is what quantum
+                capacitance (compressibility) measures.
             broadening: Gaussian standard deviation, meV.
             temperature: Temperature in K; 0 for none.
             r: Number of disorder realisations to average.
@@ -236,7 +238,7 @@ class Simulation:
             LocalDensityOfStates, energies in meV and LDOS in 1 / (eV a^2).
         """
         ham = self.ham
-        if not 0 <= layer < ham.n:
+        if layer is not None and not 0 <= layer < ham.n:
             raise ValueError(f"layer must be in [0, {ham.n - 1}], got {layer}")
         gamma_1_mev = ham.hop[1] * 1e3
         kT = kB_SI * temperature / eC * 1e3  # meV
@@ -260,7 +262,7 @@ class Simulation:
         cell = ((dq / refine) * ham.a) ** 2 / (2 * np.pi) ** 2
 
         es = np.linspace(-energy_range, energy_range, steps)
-        sites = [2 * layer, 2 * layer + 1]
+        sites = list(range(2 * ham.n)) if layer is None else [2 * layer, 2 * layer + 1]
         smearer = Smearer(es, broadening, kT)
         for _ in range(r):
             if ham.disorder_type != DisorderType.NONE:

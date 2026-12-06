@@ -240,7 +240,7 @@ def _ldos_heatmap(m: LdosMap, x, x_hover: str) -> go.Heatmap:
 
 def _ldos_note(m: LdosMap) -> str:
     return (
-        f"layer {m.layer}, T = {number(m.temperature, 3)} K, "
+        f"{'all layers' if m.layer is None else f'layer {m.layer}'}, T = {number(m.temperature, 3)} K, "
         f"σ = {number(m.broadening, 3)} meV"
     )
 

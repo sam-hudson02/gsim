@@ -37,7 +37,7 @@ THRESHOLD_NAMES = {
 
 def _settings_label(m: LdosMap) -> str:
     return (
-        f"layer {m.layer}, $T = {format_number(m.temperature, 1)}$ K, "
+        f"{'all layers' if m.layer is None else f'layer {m.layer}'}, $T = {format_number(m.temperature, 1)}$ K, "
         rf"$\sigma = {format_number(m.broadening, 1)}$ meV"
     )
 

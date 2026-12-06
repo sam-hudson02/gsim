@@ -93,7 +93,7 @@ class LocalDensityOfStates:
     info: RunInfo
     energies: np.ndarray  # meV
     ldos: np.ndarray  # 1 / (eV a^2), one spin and one valley
-    layer: int  # 0 is the outermost layer on one side of the stack
+    layer: int | None  # 0 is the outermost layer on one side; None: all layers
     broadening: float  # Gaussian standard deviation, meV
     temperature: float  # K
 
