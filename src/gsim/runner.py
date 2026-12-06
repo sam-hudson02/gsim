@@ -78,6 +78,26 @@ STEPS: dict[str, Step] = {
 assert tuple(STEPS) == CALCULATIONS
 
 
+def compute(cfg: Config, name: str, bx: float | None = None) -> tuple[Figure, str]:
+    """
+    Run one calculation on a fresh Hamiltonian and plot it, without saving.
+
+    Args:
+        cfg: Validated config. Its [name] table must be present.
+        name: Calculation name from CALCULATIONS.
+        bx: B_x in T. Default: hamiltonian.mag[0]. B_y is always
+            hamiltonian.mag[1].
+    Returns:
+        (figure, path the figure would be saved to under cfg.output.dir)
+    """
+    ham = make_hamiltonian(cfg)
+    if bx is not None:
+        ham.update_mag(np.array([bx, cfg.hamiltonian.mag[1]]))
+    return STEPS[name](
+        Simulation(ham), ham, getattr(cfg, name), cfg.output.dir, cfg.output.format
+    )
+
+
 def run(
     cfg: Config,
     only: Iterable[str] | None = None,
@@ -104,21 +124,15 @@ def run(
         log("Nothing to run: the config has no calculation tables.")
         return []
 
-    root = cfg.output.dir
-    by = cfg.hamiltonian.mag[1]
     bx_values = resolve_bx(cfg, make_hamiltonian(cfg))
     written = []
     for bx in bx_values:
         for name in names:
             log(f"B_x = {bx:.2f} T: {name}")
-            ham = make_hamiltonian(cfg)
-            ham.update_mag(np.array([bx, by]))
-            fig, path = STEPS[name](
-                Simulation(ham), ham, getattr(cfg, name), root, cfg.output.format
-            )
+            fig, path = compute(cfg, name, bx)
             written.append(Path(plotting.save_figure(fig, path, dpi=cfg.output.dpi)))
 
-    written.append(save_config(cfg, Path(root) / "configs"))
+    written.append(save_config(cfg, Path(cfg.output.dir) / "configs"))
     return written
 
 

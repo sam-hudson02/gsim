@@ -6,6 +6,7 @@
     gsim dos configs/example.toml --out results/
     gsim check configs/example.toml
     gsim matrix configs/example.toml --set hamiltonian.n=4
+    gsim gui
 
 Every command takes a TOML config (see configs/example.toml), any number of
 ``--set KEY=VALUE`` overrides, and for commands that write plots, ``--out``
@@ -154,3 +155,23 @@ def matrix(config_path, overrides):
     """Print the Hamiltonian matrix built from CONFIG."""
     cfg = _load(config_path, overrides)
     click.echo(make_hamiltonian(cfg).matrix())
+
+
+@cli.command(context_settings={"ignore_unknown_options": True})
+@click.argument("streamlit_args", nargs=-1, type=click.UNPROCESSED)
+def gui(streamlit_args):
+    """
+    Open the GUI in the browser. Needs the gui extra (uv sync --extra gui).
+
+    Extra arguments go to `streamlit run`, e.g. gsim gui --server.port 8600.
+    """
+    try:
+        import streamlit  # noqa: F401
+    except ImportError:
+        raise click.ClickException(
+            "the GUI needs Streamlit: uv sync --extra gui, "
+            "or uv tool install '.[gui]'"
+        ) from None
+    from gsim.gui import launch
+
+    launch(list(streamlit_args))
