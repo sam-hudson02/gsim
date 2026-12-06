@@ -7,8 +7,8 @@ import pytest
 from scipy.constants import e as eC
 from scipy.constants import hbar as hbar_SI
 
-from ham import DisorderType, Hamiltonian
-from utils import fermi_v
+from gsim.ham import DisorderType, Hamiltonian
+from gsim.utils import fermi_v
 
 Q = np.array([1e8, 2e8])
 MAG = np.array([50.0, 10.0])

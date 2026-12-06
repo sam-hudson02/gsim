@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from ham import DisorderType, Hamiltonian
-from solvers import Solver
+from gsim.ham import DisorderType, Hamiltonian
+from gsim.solvers import Solver
 
 Q = np.array([1e8, 2e8])
 MAG = np.array([50.0, 10.0])

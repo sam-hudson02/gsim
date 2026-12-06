@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 
-from ham import DisorderType, Hamiltonian
-from sim import Simulation
-from solvers import Solver
+from gsim.ham import DisorderType, Hamiltonian
+from gsim.sim import Simulation
+from gsim.solvers import Solver
 
 
 def radial_dos(ham, energies, sigma, q_max_qc=4.0, points=20000):

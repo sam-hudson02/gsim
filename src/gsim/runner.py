@@ -15,10 +15,10 @@ from pathlib import Path
 import numpy as np
 from matplotlib.figure import Figure
 
-import plotting
-from config import CALCULATIONS, Config, dumps, make_hamiltonian, resolve_bx
-from ham import Hamiltonian
-from sim import Simulation
+from gsim import plotting
+from gsim.config import CALCULATIONS, Config, dumps, make_hamiltonian, resolve_bx
+from gsim.ham import Hamiltonian
+from gsim.sim import Simulation
 
 # A step computes one calculation and returns (figure, output path); ext is the
 # file format from output.format.

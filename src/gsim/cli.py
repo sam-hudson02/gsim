@@ -1,11 +1,11 @@
 """Command-line interface.
 
-    uv run python src/main.py run configs/example.toml
-    uv run python src/main.py run configs/report/*.toml
-    uv run python src/main.py run configs/example.toml --only dos --set dos.r=10
-    uv run python src/main.py dos configs/example.toml --out results/
-    uv run python src/main.py check configs/example.toml
-    uv run python src/main.py matrix configs/example.toml --set hamiltonian.n=4
+    gsim run configs/example.toml
+    gsim run configs/report/*.toml
+    gsim run configs/example.toml --only dos --set dos.r=10
+    gsim dos configs/example.toml --out results/
+    gsim check configs/example.toml
+    gsim matrix configs/example.toml --set hamiltonian.n=4
 
 Every command takes a TOML config (see configs/example.toml), any number of
 ``--set KEY=VALUE`` overrides, and for commands that write plots, ``--out``
@@ -18,9 +18,9 @@ from typing import get_args, get_type_hints
 import click
 import numpy as np
 
-import runner
-import utils
-from config import (
+from gsim import runner
+from gsim import utils
+from gsim.config import (
     CALCULATIONS,
     Config,
     ConfigError,
@@ -73,6 +73,7 @@ def _dashed(name: str) -> str:
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
+@click.version_option(package_name="gsim")
 def cli() -> None:
     """Simulations of rhombohedral multilayer graphene."""
     np.set_printoptions(precision=3, suppress=True, linewidth=400)

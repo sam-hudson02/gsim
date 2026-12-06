@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 
-import runner
-from config import CALCULATIONS, load_config, parse_config
-from ham import DisorderType
+from gsim import runner
+from gsim.config import CALCULATIONS, load_config, parse_config
+from gsim.ham import DisorderType
 
 SMALL = """
 [hamiltonian]

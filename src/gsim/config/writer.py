@@ -10,7 +10,7 @@ import math
 from dataclasses import fields
 from typing import Any
 
-from config.schema import Config
+from gsim.config.schema import Config
 
 
 def to_dict(cfg: Config) -> dict[str, dict[str, Any]]:

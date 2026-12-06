@@ -3,8 +3,8 @@
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from plotting.common import PLOTS_DIR, get_axes
-from plotting.style import (
+from gsim.plotting.common import PLOTS_DIR, get_axes
+from gsim.plotting.style import (
     SERIES,
     SINGLE_COLUMN,
     annotate,
@@ -12,7 +12,7 @@ from plotting.style import (
     style_axes,
     styled,
 )
-from results import DensityOfStates
+from gsim.results import DensityOfStates
 
 
 @styled

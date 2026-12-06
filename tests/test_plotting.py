@@ -9,10 +9,10 @@ from matplotlib.container import BarContainer, ErrorbarContainer
 from matplotlib.figure import Figure
 from matplotlib.image import imread
 
-import plotting
-from plotting.style import FONT, NEUTRAL, SERIES, format_number, sci
-from ham import DisorderType, Hamiltonian
-from results import (
+from gsim import plotting
+from gsim.plotting.style import FONT, NEUTRAL, SERIES, format_number, sci
+from gsim.ham import DisorderType, Hamiltonian
+from gsim.results import (
     BandStructure,
     DensityOfStates,
     EnergyGapSweep,
@@ -21,7 +21,7 @@ from results import (
     States,
     TrigWarp,
 )
-from sim import Simulation
+from gsim.sim import Simulation
 
 N = 6
 GAMMA_1 = 0.381

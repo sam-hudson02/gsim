@@ -2,9 +2,9 @@
 
 import numpy as np
 
-import utils
-from config.schema import Config
-from ham import DisorderType, Hamiltonian
+from gsim import utils
+from gsim.config.schema import Config
+from gsim.ham import DisorderType, Hamiltonian
 
 
 def make_hamiltonian(cfg: Config) -> Hamiltonian:

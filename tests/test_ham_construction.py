@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from ham import DisorderType, Hamiltonian
+from gsim.ham import DisorderType, Hamiltonian
 
 
 @pytest.mark.parametrize("n", [2, 3, 5, 10])

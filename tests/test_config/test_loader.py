@@ -2,8 +2,8 @@
 
 import pytest
 
-from config import ConfigError, apply_override, load_config, parse_config
-from config.schema import (
+from gsim.config import ConfigError, apply_override, load_config, parse_config
+from gsim.config.schema import (
     BandStructureConfig,
     Config,
     DisorderConfig,
