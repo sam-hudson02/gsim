@@ -13,7 +13,7 @@ import numpy as np
 import streamlit as st
 
 from gsim.config import Config, ConfigError, dumps, parse_config
-from gsim.gui import model
+from gsim.gui import frames, model
 
 st.set_page_config(page_title="gsim", layout="wide")
 
@@ -43,30 +43,39 @@ def build(names=()) -> Config:
     return model.config_from_state(st.session_state, names)
 
 
-# One entry per (single-field config, calculation): sweeps cache frame by
-# frame, so widening a sweep or revisiting a field reuses what was computed.
-@st.cache_data(max_entries=256, show_spinner=False)
-def render_cached(toml: str, name: str) -> model.Rendered:
-    return model.render(parse_config(toml), name)
+@st.cache_resource
+def frame_cache() -> frames.FrameCache:
+    """Rendered frames, shared by every session: one per (field, settings)."""
+    return frames.FrameCache(max_entries=512)
+
+
+@st.cache_resource
+def workers() -> frames.Workers:
+    """The worker pool, started on the first sweep and reused after."""
+    return frames.Workers()
 
 
 def compute(cfg: Config, name: str, bar) -> list[model.Frame]:
     """Every frame of cfg for one calculation, updating the progress bar."""
+    cache = frame_cache()
     if cfg.disorder.type != "none" and cfg.disorder.seed is None:
         # Random disorder without a fixed seed: draw one seed for this click,
         # so a sweep shows one disorder realisation at every field rather
         # than a new one per frame. Not cached, so each click differs.
         cfg = copy.deepcopy(cfg)
         cfg.disorder.seed = int(np.random.default_rng().integers(2**31))
-        render_one = model.render
-    else:
-        def render_one(c: Config, n: str) -> model.Rendered:
-            return render_cached(dumps(c), n)
+        cache = None
 
     def progress(done: int, total: int, label: str) -> None:
-        bar.progress(done / total, text=f"$B_x$ = {label} ({done + 1} of {total})")
+        text = f"{done} of {total} frames" + (f", last $B_x$ = {label}" if done else "")
+        bar.progress(done / total, text=text)
 
-    return model.render_frames(cfg, name, render_one, progress)
+    pool = workers()
+    result = frames.render_frames(cfg, name, pool, cache, progress)
+    if pool.broken:  # a worker died; start a fresh pool next time
+        pool.shutdown()
+        workers.clear()
+    return result
 
 
 # --- Sidebar: the system ----------------------------------------------------------
@@ -260,8 +269,15 @@ def show_result(name: str) -> None:
     with st.container(horizontal=True):
         st.download_button("PNG", rendered.png, f"{rendered.stem}.png", "image/png",
                            key=f"png.{name}", icon=":material/image:")
-        st.download_button("PDF", rendered.pdf, f"{rendered.stem}.pdf", "application/pdf",
-                           key=f"pdf.{name}", icon=":material/picture_as_pdf:")
+        st.download_button(
+            "PDF",
+            # Rendered when clicked: a PDF per frame would double sweep time.
+            lambda: model.render_pdf(parse_config(frame.toml), name),
+            f"{rendered.stem}.pdf",
+            "application/pdf",
+            key=f"pdf.{name}",
+            icon=":material/picture_as_pdf:",
+        )
         st.download_button("Config", used, f"{rendered.stem}.toml", "application/toml",
                            key=f"toml.{name}", icon=":material/settings:")
         if len(frames) > 1:

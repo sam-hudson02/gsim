@@ -6,7 +6,7 @@ Kept apart from app.py so it can be tested without a browser session.
 import copy
 import io
 import zipfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import PurePath
 from typing import Any
@@ -59,10 +59,12 @@ THRESHOLD_LABELS = {
 
 @dataclass(frozen=True)
 class Rendered:
-    """A finished plot, as the bytes the page shows and offers for download."""
+    """
+    A finished plot as the PNG the page shows. The PDF is made on demand
+    (render_pdf), since rendering it costs as much again as the PNG.
+    """
 
     png: bytes
-    pdf: bytes
     stem: str  # file name without extension, from the CLI's naming scheme
 
 
@@ -73,6 +75,7 @@ class Frame:
     bx: float
     label: str  # e.g. "43.94 T" or "113.33 T (soliton)"
     rendered: Rendered
+    toml: str  # the single-field config that made it
 
 
 def defaults() -> Config:
@@ -247,37 +250,12 @@ def frame_config(cfg: Config, bx: float) -> Config:
     return out
 
 
-def render_frames(
-    cfg: Config,
-    name: str,
-    render_one: Callable[[Config, str], Rendered] | None = None,
-    progress: Callable[[int, int, str], None] | None = None,
-) -> list[Frame]:
-    """
-    Compute and render one calculation at every frame field of cfg.
-
-    Args:
-        render_one: Renders a single-field config; default render(). The
-            GUI passes a cached version.
-        progress: Called as progress(done, total, label) before each frame.
-    """
-    render_one = render_one or render
-    fields_ = frame_fields(cfg)
-    frames = []
-    for i, (bx, label) in enumerate(fields_):
-        if progress is not None:
-            progress(i, len(fields_), label)
-        frames.append(Frame(bx, label, render_one(frame_config(cfg, bx), name)))
-    return frames
-
-
 def frames_zip(frames: Iterable[Frame], config_toml: str) -> bytes:
-    """Every frame as PNG and PDF, plus the config that made them, zipped."""
+    """Every frame as PNG, plus the config that made them, zipped."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for frame in frames:
             z.writestr(f"{frame.rendered.stem}.png", frame.rendered.png)
-            z.writestr(f"{frame.rendered.stem}.pdf", frame.rendered.pdf)
         z.writestr("config.toml", config_toml)
     return buf.getvalue()
 
@@ -301,13 +279,15 @@ def thresholds(cfg: Config) -> dict[str, float | None]:
 
 
 def render(cfg: Config, name: str, dpi: int = 200) -> Rendered:
-    """Compute one calculation at hamiltonian.mag and render it."""
+    """Compute one calculation at hamiltonian.mag and render it as PNG."""
     fig, path = runner.compute(cfg, name)
-    return Rendered(
-        png=_to_bytes(fig, "png", dpi),
-        pdf=_to_bytes(fig, "pdf", dpi),
-        stem=PurePath(path).stem,
-    )
+    return Rendered(png=_to_bytes(fig, "png", dpi), stem=PurePath(path).stem)
+
+
+def render_pdf(cfg: Config, name: str, dpi: int = 200) -> bytes:
+    """Compute one calculation at hamiltonian.mag and render it as PDF."""
+    fig, _ = runner.compute(cfg, name)
+    return _to_bytes(fig, "pdf", dpi)
 
 
 def _to_bytes(fig: Figure, fmt: str, dpi: int) -> bytes:

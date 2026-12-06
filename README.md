@@ -42,6 +42,10 @@ gsim gui
 It serves on localhost only and sends no usage statistics; extra arguments go
 to `streamlit run`, e.g. `gsim gui --server.port 8600`.
 
+Sweeps are computed in parallel worker processes, half the CPUs by default.
+Set `GSIM_WORKERS` to change that, e.g. `GSIM_WORKERS=1 gsim gui` to compute
+in one process.
+
 ## Develop
 
 ```bash

@@ -3,7 +3,7 @@
 import pytest
 
 from gsim.config import ConfigError, build_config, parse_config
-from gsim.gui import APP, model
+from gsim.gui import APP, frames, model
 
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
@@ -65,7 +65,7 @@ def test_render_gives_png_pdf_and_cli_file_name():
     cfg = build_config({"hamiltonian": {"n": 4, "mag": [10, 0]}, "band_structure": {"samples": 5}})
     r = model.render(cfg, "band_structure", dpi=20)
     assert r.png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert r.pdf[:5] == b"%PDF-"
+    assert model.render_pdf(cfg, "band_structure")[:5] == b"%PDF-"
     assert r.stem == "band_structure_Bx10.00_no_disorder"
 
 
@@ -243,28 +243,102 @@ def test_frame_config_is_single_run_at_field():
     assert cfg.sweep.bx  # original untouched
 
 
-def test_render_frames_one_per_field_with_progress():
-    cfg = model.config_from_state(sweep_state(**{"sweep.steps": 3}), ["band_structure"])
+def small_sweep(steps=3):
+    cfg = model.config_from_state(sweep_state(**{"sweep.steps": steps}), ["band_structure"])
     cfg.band_structure.samples = 4
+    return cfg
+
+
+def test_render_frames_one_per_field_with_progress():
     calls = []
-    frames = model.render_frames(
-        cfg, "band_structure", progress=lambda d, t, label: calls.append((d, t)),
+    result = frames.render_frames(
+        small_sweep(), "band_structure", progress=lambda d, t, label: calls.append((d, t)),
     )
-    assert [f.bx for f in frames] == [0.0, 20.0, 40.0]
-    assert calls == [(0, 3), (1, 3), (2, 3)]
-    assert frames[1].rendered.stem == "band_structure_Bx20.00_no_disorder"
-    assert len({f.rendered.png for f in frames}) == 3
+    assert [f.bx for f in result] == [0.0, 20.0, 40.0]
+    assert calls == [(0, 3), (1, 3), (2, 3), (3, 3)]
+    assert result[1].rendered.stem == "band_structure_Bx20.00_no_disorder"
+    assert parse_config(result[1].toml).hamiltonian.mag == (20.0, 0.0)
+    assert len({f.rendered.png for f in result}) == 3
+
+
+@pytest.fixture(scope="module")
+def pool():
+    workers = frames.Workers(2)
+    yield workers
+    workers.shutdown()
+
+
+def test_render_frames_in_parallel_matches_serial(pool):
+    serial = frames.render_frames(small_sweep(), "band_structure")
+    parallel = frames.render_frames(small_sweep(), "band_structure", workers=pool)
+    assert [f.bx for f in parallel] == [f.bx for f in serial]
+    assert [f.toml for f in parallel] == [f.toml for f in serial]
+    assert [f.rendered.stem for f in parallel] == [f.rendered.stem for f in serial]
+    assert not pool.broken
+
+
+def test_render_frames_reuses_cache():
+    cache = frames.FrameCache()
+    first = frames.render_frames(small_sweep(2), "band_structure", cache=cache)
+    assert len(cache) == 2
+    calls = []
+    wider = frames.render_frames(
+        small_sweep(3), "band_structure", cache=cache,
+        progress=lambda d, t, label: calls.append(d),
+    )
+    # 0 and 40 T are cached from the first sweep; only 20 T is new.
+    assert calls == [2, 3]
+    assert wider[0].rendered is first[0].rendered
+    assert len(cache) == 3
+
+
+def test_frame_cache_evicts_least_recently_used():
+    cache = frames.FrameCache(max_entries=2)
+    a, b, c = (model.Rendered(png=bytes([i]), stem=str(i)) for i in range(3))
+    cache.put(("a", "x"), a)
+    cache.put(("b", "x"), b)
+    cache.get(("a", "x"))
+    cache.put(("c", "x"), c)
+    assert cache.get(("b", "x")) is None
+    assert cache.get(("a", "x")) is a and cache.get(("c", "x")) is c
+
+
+def test_broken_pool_falls_back_to_this_process():
+    class Broken:
+        broken = False
+
+        class pool:
+            @staticmethod
+            def submit(*args):
+                from concurrent.futures.process import BrokenProcessPool
+
+                raise BrokenProcessPool("worker died")
+
+    workers = Broken()
+    result = frames.render_frames(small_sweep(), "band_structure", workers=workers)
+    assert len(result) == 3
+    assert workers.broken
+
+
+def test_default_workers_env(monkeypatch):
+    monkeypatch.setenv("GSIM_WORKERS", "3")
+    assert frames.default_workers() == 3
+    monkeypatch.delenv("GSIM_WORKERS")
+    assert frames.default_workers() >= 1
 
 
 def test_frames_zip_holds_every_frame_and_config():
     import io
     import zipfile
 
-    cfg = model.config_from_state(sweep_state(**{"sweep.steps": 2}), ["band_structure"])
-    cfg.band_structure.samples = 4
-    frames = model.render_frames(cfg, "band_structure")
-    names = zipfile.ZipFile(io.BytesIO(model.frames_zip(frames, "x = 1\n"))).namelist()
-    assert len(names) == 5 and "config.toml" in names
+    result = frames.render_frames(small_sweep(2), "band_structure")
+    names = zipfile.ZipFile(io.BytesIO(model.frames_zip(result, "x = 1\n"))).namelist()
+    assert sorted(names) == sorted([f"{f.rendered.stem}.png" for f in result] + ["config.toml"])
+
+
+@pytest.fixture(autouse=True)
+def few_workers(monkeypatch):
+    monkeypatch.setenv("GSIM_WORKERS", "2")
 
 
 def test_page_sweep_computes_frames_and_slider_pans():
@@ -316,3 +390,23 @@ def test_single_field_value_survives_a_sweep():
     at.run()
     assert not at.exception, at.exception
     assert at.number_input(key="hamiltonian.bx").value == 42.0
+
+
+def test_workers_start_without_running_main(tmp_path, monkeypatch):
+    # Stand-in for the Streamlit page: a __main__ whose import leaves a mark.
+    import sys
+    import types
+
+    marker = tmp_path / "imported"
+    script = tmp_path / "page.py"
+    script.write_text(f"open({str(marker)!r}, 'w').close()\n")
+    fake = types.ModuleType("__main__")
+    fake.__file__ = str(script)
+    monkeypatch.setitem(sys.modules, "__main__", fake)
+    workers = frames.Workers(2)
+    try:
+        assert len(frames.render_frames(small_sweep(), "band_structure", workers=workers)) == 3
+    finally:
+        workers.shutdown()
+    assert not workers.broken
+    assert not marker.exists()
