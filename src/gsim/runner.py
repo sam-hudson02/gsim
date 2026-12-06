@@ -52,8 +52,21 @@ def _ldos_args(c) -> dict:
     }
 
 
+def _tunnelling_args(c) -> dict:
+    return {
+        "bias_range": c.bias_range,
+        "steps": c.steps,
+        "separation": c.separation,
+        "electrode_fermi": c.electrode_fermi,
+        "broadening": c.broadening,
+        "temperature": c.temperature,
+        "r": c.r,
+        "q_steps": c.q_steps,
+    }
+
+
 def fault_layers(c, n: int) -> list[int | None]:
-    """Fault positions an [ldos_fault] table asks for, None for no fault."""
+    """Fault positions an [ldos_fault] or [tunnelling_fault] table asks for, None for no fault."""
     layers: list[int | None] = list(c.layers) or list(range(n - 1))
     return [None, *layers] if c.include_pristine else layers
 
@@ -122,16 +135,30 @@ CALCS: dict[str, Calculation] = {
         lambda r, c: plotting.plot_ldos_fault_map(r),
         plotting.ldos_fault_map_path,
     ),
+    "tunnelling_field": Calculation(
+        lambda sim, ham, c, ex, pr: sim.tunnelling_field_map(
+            np.linspace(c.bx_min, c.bx_max, c.bx_steps), ex, pr, **_tunnelling_args(c)
+        ),
+        lambda r, c: plotting.plot_tunnelling_field_map(r),
+        plotting.tunnelling_field_map_path,
+    ),
+    "tunnelling_fault": Calculation(
+        lambda sim, ham, c, ex, pr: sim.tunnelling_fault_map(
+            fault_layers(c, ham.n), ex, pr, **_tunnelling_args(c)
+        ),
+        lambda r, c: plotting.plot_tunnelling_fault_map(r),
+        plotting.tunnelling_fault_map_path,
+    ),
 }
 assert tuple(CALCS) == CALCULATIONS
 
 # Calculations made of many independent columns; they take an executor to
 # spread the columns over, and a progress callback.
-PARALLEL = frozenset({"ldos_field", "ldos_fault"})
+PARALLEL = frozenset({"ldos_field", "ldos_fault", "tunnelling_field", "tunnelling_fault"})
 
 # Calculations that sweep B_x themselves. They run once per config, at the
 # configured B_y, whatever [sweep] says.
-OWN_FIELD_AXIS = frozenset({"ldos_field"})
+OWN_FIELD_AXIS = frozenset({"ldos_field", "tunnelling_field"})
 
 
 def calculate(

@@ -218,6 +218,60 @@ class LdosFaultConfig(LdosSettings):
 
 
 @dataclass
+class TunnellingSettings:
+    """Shared by the tunnelling maps; see Simulation.tunnelling."""
+
+    bias_range: float = 150.0  # mV, either side of zero
+    steps: int = 601
+    separation: float = 1.34  # nm, electrode to layer 0 (3-layer hBN barrier)
+    electrode_fermi: float = 0.0  # meV, electrode Fermi energy from its Dirac point
+    broadening: float = 2.0  # meV
+    temperature: float = 4.2  # K
+    r: int = 1  # disorder realisations to average
+    q_steps: int | None = None
+
+    def validate(self, path: str) -> None:
+        _positive(path, "bias_range", self.bias_range)
+        _positive(path, "separation", self.separation)
+        _positive(path, "broadening", self.broadening)
+        _positive(path, "r", self.r)
+        _non_negative(path, "temperature", self.temperature)
+        if self.steps < 3:
+            raise ConfigError(f"{path}.steps: must be at least 3, got {self.steps}")
+        if self.q_steps is not None and self.q_steps < 2:
+            raise ConfigError(f"{path}.q_steps: must be at least 2, got {self.q_steps}")
+
+
+@dataclass
+class TunnellingFieldConfig(TunnellingSettings):
+    """Tunnelling conductance against B_x. Runs once; ignores [sweep]."""
+
+    bx_min: float = 0.0  # T
+    bx_max: float = 45.0  # T
+    bx_steps: int = 31
+
+    def validate(self, path: str) -> None:
+        super().validate(path)
+        if self.bx_steps < 2:
+            raise ConfigError(f"{path}.bx_steps: must be at least 2, got {self.bx_steps}")
+        if self.bx_max <= self.bx_min:
+            raise ConfigError(
+                f"{path}.bx_max: must be greater than bx_min ({self.bx_min}), got {self.bx_max}"
+            )
+
+
+@dataclass
+class TunnellingFaultConfig(TunnellingSettings):
+    """Tunnelling conductance against fault position, at each B_x of the run."""
+
+    layers: list[int] = field(default_factory=list)  # fault positions m; empty: all
+    include_pristine: bool = True
+
+    def validate(self, path: str) -> None:
+        super().validate(path)
+
+
+@dataclass
 class OutputConfig:
     dir: str = "./plots"
     dpi: int = 300  # raster resolution; also used for rasterised layers in pdf/svg
@@ -242,6 +296,8 @@ class Config:
     trig_warp: TrigWarpConfig | None = None
     ldos_field: LdosFieldConfig | None = None
     ldos_fault: LdosFaultConfig | None = None
+    tunnelling_field: TunnellingFieldConfig | None = None
+    tunnelling_fault: TunnellingFaultConfig | None = None
 
     def validate(self, path: str = "") -> None:
         # Checks that involve more than one table.
@@ -259,13 +315,16 @@ class Config:
                 raise ConfigError(
                     f"{name}.layer: must be in [0, {n - 1}] for n={n}, got {table.layer}"
                 )
-        if self.ldos_fault is not None:
+        for name in ("ldos_fault", "tunnelling_fault"):
+            table = getattr(self, name)
+            if table is None:
+                continue
             if n < 2:
-                raise ConfigError(f"ldos_fault: needs hamiltonian.n >= 2, got {n}")
-            for i, m in enumerate(self.ldos_fault.layers):
+                raise ConfigError(f"{name}: needs hamiltonian.n >= 2, got {n}")
+            for i, m in enumerate(table.layers):
                 if not 0 <= m <= n - 2:
                     raise ConfigError(
-                        f"ldos_fault.layers[{i}]: must be in [0, {n - 2}] for n={n}, got {m}"
+                        f"{name}.layers[{i}]: must be in [0, {n - 2}] for n={n}, got {m}"
                     )
         if names and n < 2:
             raise ConfigError(
@@ -297,6 +356,8 @@ CALCULATIONS = (
     "trig_warp",
     "ldos_field",
     "ldos_fault",
+    "tunnelling_field",
+    "tunnelling_fault",
 )
 
 

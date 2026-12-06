@@ -120,6 +120,44 @@ class LdosMap:
 
 
 @dataclass(frozen=True, eq=False)
+class TunnellingSpectrum:
+    """
+    Tunnelling from a graphene electrode into layer 0 (see tunnelling.py):
+    current and differential conductance against bias.
+    """
+
+    info: RunInfo
+    biases: np.ndarray  # mV
+    current: np.ndarray  # arb. units (proportional to |t|^2)
+    conductance: np.ndarray  # dI/dV, arb. units
+    separation: float  # electrode to layer 0, nm
+    electrode_fermi: float  # electrode Fermi energy from its Dirac point, meV
+    broadening: float  # meV
+    temperature: float  # K
+
+
+@dataclass(frozen=True, eq=False)
+class TunnellingMap:
+    """
+    Tunnelling spectra for a series of systems, e.g. a range of B_x or of
+    stacking-fault positions. Row k of current and conductance belongs to
+    values[k].
+    """
+
+    info: RunInfo  # the system at the first value
+    axis: str  # "bx" or "fault", as for LdosMap
+    values: tuple
+    biases: np.ndarray  # mV
+    current: np.ndarray  # shape (len(values), len(biases)), arb. units
+    conductance: np.ndarray  # dI/dV, same shape
+    separation: float  # nm
+    electrode_fermi: float  # meV
+    broadening: float  # meV
+    temperature: float  # K
+    thresholds: dict[str, float]  # characteristic B_x in range; empty for faults
+
+
+@dataclass(frozen=True, eq=False)
 class TrigWarp:
     info: RunInfo
     qx: np.ndarray  # in units of q_c

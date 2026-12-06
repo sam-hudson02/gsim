@@ -25,6 +25,8 @@ TABS = {
     "evals_comparison": "Eigenvalues vs disorder",
     "ldos_field": "LDOS vs field",
     "ldos_fault": "LDOS vs fault",
+    "tunnelling_field": "Tunnelling vs field",
+    "tunnelling_fault": "Tunnelling vs fault",
 }
 
 # Lighter than the schema defaults, so a first click returns in seconds.
@@ -36,11 +38,18 @@ QUICK_DEFAULTS = {
     "evals_comparison": {"max_disorder_strength": 0.2, "samples": 50, "passes": 50},
     "ldos_field": {"steps": 301, "bx_steps": 11},
     "ldos_fault": {"steps": 301},
+    "tunnelling_field": {"steps": 301, "bx_steps": 16},
+    "tunnelling_fault": {"steps": 301},
 }
 
 # Settings shared by the two LDOS maps. Their q-grid settings (max_q_qc,
 # q_steps) are left to the automatic defaults.
 LDOS_KEYS = ("energy_range", "steps", "layer", "broadening", "temperature", "r")
+TUNNELLING_KEYS = (
+    "bias_range", "steps", "separation", "electrode_fermi", "broadening", "temperature", "r",
+)
+# Tables with a text list of fault positions, "layers".
+FAULT_TABLES = ("ldos_fault", "tunnelling_fault")
 
 # Widget keys per calculation table: plain scalar fields, one widget each.
 # band_index, ldos_fault.layers and dos.max_q_qc need converting and are
@@ -53,6 +62,8 @@ TABLE_KEYS = {
     "evals_comparison": ("max_disorder_strength", "samples", "passes"),
     "ldos_field": (*LDOS_KEYS, "bx_min", "bx_max", "bx_steps"),
     "ldos_fault": (*LDOS_KEYS, "include_pristine"),
+    "tunnelling_field": (*TUNNELLING_KEYS, "bx_min", "bx_max", "bx_steps"),
+    "tunnelling_fault": (*TUNNELLING_KEYS, "include_pristine"),
 }
 assert set(TABLE_KEYS) == set(TABS)
 
@@ -125,7 +136,8 @@ def state_from_config(cfg: Config) -> dict[str, Any]:
     state["band_structure.band_index"] = ", ".join(
         str(i) for i in tables["band_structure"].band_index
     )
-    state["ldos_fault.layers"] = ", ".join(str(m) for m in tables["ldos_fault"].layers)
+    for name in FAULT_TABLES:
+        state[f"{name}.layers"] = ", ".join(str(m) for m in tables[name].layers)
     return state
 
 
@@ -187,13 +199,13 @@ def config_from_state(state: Mapping[str, Any], names: Iterable[str] = ()) -> Co
                 raise ConfigError(
                     "band_structure.band_index: expected whole numbers separated by commas"
                 ) from None
-        if name == "ldos_fault":
-            text = state["ldos_fault.layers"].replace(",", " ").split()
+        if name in FAULT_TABLES:
+            text = state[f"{name}.layers"].replace(",", " ").split()
             try:
                 table["layers"] = [int(t) for t in text]
             except ValueError:
                 raise ConfigError(
-                    "ldos_fault.layers: expected whole numbers separated by commas"
+                    f"{name}.layers: expected whole numbers separated by commas"
                 ) from None
         if name == "dos" and not state["dos.auto_q"]:
             table["max_q_qc"] = state["dos.max_q_qc"]
