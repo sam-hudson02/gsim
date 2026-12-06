@@ -105,3 +105,52 @@ def test_every_gui_tab_has_a_chart():
     from gsim.gui import model
 
     assert set(model.TABS) <= set(charts.BUILDERS)
+
+
+# --- Sweeps --------------------------------------------------------------
+
+
+def test_animated_has_a_frame_and_slider_step_per_field():
+    figs = [charts.band_structure(bands()) for _ in range(3)]
+    fig = charts.animated(figs, ["0 T", "10 T", "20 T"])
+    assert [f.name for f in fig.frames] == ["0", "1", "2"]
+    steps = fig.layout.sliders[0].steps
+    assert [s.label for s in steps] == ["0 T", "10 T", "20 T"]
+    assert all(s.args[1]["frame"]["duration"] == 0 for s in steps)  # instant
+    assert len(fig.layout.updatemenus[0].buttons) == 2  # play, pause
+
+
+def test_animated_frames_carry_their_titles():
+    a = charts.band_structure(bands())
+    b = charts.band_structure(bands())
+    b.update_layout(title_text="B<sub>x</sub> = 50 T")
+    fig = charts.animated([a, b], ["25 T", "50 T"])
+    assert fig.frames[1].layout.title.text == "B<sub>x</sub> = 50 T"
+
+
+def test_animated_shares_ranges_across_frames():
+    i = info()
+    small = charts.dos(DensityOfStates(info=i, energies=np.linspace(-1, 1, 5),
+                                       dos=np.ones(5), max_e=1))
+    big = charts.dos(DensityOfStates(info=i, energies=np.linspace(-1, 1, 5),
+                                     dos=np.full(5, 4.0), max_e=1))
+    fig = charts.animated([small, big], ["a", "b"])
+    lo, hi = fig.layout.yaxis.range
+    assert lo <= 1 and hi >= 4
+    assert list(fig.layout.xaxis.range) == [-1, 1]  # builder's range kept
+
+
+def test_animated_stacked_bars_range_covers_the_stack():
+    psi = np.ones(2 * N) / np.sqrt(2 * N)
+    s = States(info=info(), vecs=[psi, psi], energies=[1e-4, -1e-4])
+    fig = charts.animated([charts.prob_edge(s), charts.prob_edge(s)], ["a", "b"])
+    assert fig.layout.yaxis.range[1] >= 2 * psi[0] ** 2
+
+
+def test_animated_heatmaps_share_one_colour_scale():
+    a = ldos_map("fault", (None, 0))
+    b = LdosMap(**{**a.__dict__, "ldos": a.ldos * 3})
+    fig = charts.animated([charts.ldos_fault(a), charts.ldos_fault(b)], ["a", "b"])
+    top = np.sqrt(b.ldos.max())
+    assert fig.data[0].zmax == pytest.approx(top)
+    assert all(f.data[0].zmax == pytest.approx(top) for f in fig.frames)

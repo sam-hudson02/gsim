@@ -350,7 +350,9 @@ def few_workers(monkeypatch):
     monkeypatch.setenv("GSIM_WORKERS", "2")
 
 
-def test_page_sweep_computes_frames_and_slider_pans():
+def test_page_sweep_shows_one_animated_chart_and_picks_download_field():
+    import json
+
     state = sweep_state(**{"sweep.steps": 3, "band_structure.samples": 4})
     at = app(**{k: v for k, v in state.items() if not k.startswith("dos.")})
     assert not at.number_input(key="sweep.start").disabled
@@ -359,9 +361,13 @@ def test_page_sweep_computes_frames_and_slider_pans():
     frames, used = at.session_state["result.band_structure"]
     assert [f.bx for f in frames] == [0.0, 20.0, 40.0]
     assert parse_config(used).sweep.bx == [0.0, 20.0, 40.0]
-    slider = at.select_slider(key="frame.band_structure")
-    assert slider.value == 0
-    slider.set_value(2).run()
+    spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+    assert len(spec["frames"]) == 3
+    assert [s["label"] for s in spec["layout"]["sliders"][0]["steps"]] == [
+        "0.00 T", "20.00 T", "40.00 T",
+    ]
+    pick = at.selectbox(key="frame.band_structure")
+    pick.set_value(2).run()
     assert not at.exception
     assert at.session_state["frame.band_structure"] == 2
 

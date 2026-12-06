@@ -297,34 +297,39 @@ CHART_CONFIG = {
 @st.fragment
 def show_result(name: str) -> None:
     """
-    The computed frames for one tab as an interactive chart, with a slider
-    over B_x when there are several. A fragment, so moving the slider
-    redraws only this part; the chart keeps its zoom across frames.
+    The computed frames for one tab as an interactive chart. A sweep becomes
+    one chart with Plotly's own slider, which redraws while it is dragged
+    because every frame is already in the browser.
     """
     frames, used = st.session_state[f"result.{name}"]
-    i = 0
+    table = getattr(parse_config(frames[0].toml), name)
+    if len(frames) == 1:
+        fig = charts.chart(name, frames[0].result, table)
+        alt = model.TABS[name]
+        if name not in runner.OWN_FIELD_AXIS:  # those maps span a range of B_x
+            alt += f" at B_x = {frames[0].label}"
+    else:
+        fig = charts.animated(
+            [charts.chart(name, f.result, table) for f in frames],
+            [f.label for f in frames],
+        )
+        alt = f"{model.TABS[name]} for B_x from {frames[0].label} to {frames[-1].label}"
+    st.plotly_chart(fig, key=f"chart.{name}", config=CHART_CONFIG, alt=alt)
+    if name in ("ldos_field", "ldos_fault"):
+        show_cuts(name, frames)
+
+    # Downloads: the publication figure of one field, drawn when clicked.
+    # The chart's slider lives in the browser, so the field is picked here.
+    frame = frames[0]
     if len(frames) > 1:
-        i = st.select_slider(
-            "$B_x$",
-            options=range(len(frames)),
+        i = st.selectbox(
+            "Field to download",
+            range(len(frames)),
             format_func=lambda k: frames[k].label,
             key=f"frame.{name}",
         )
-    frame = frames[i]
-    table = getattr(parse_config(frame.toml), name)
-    alt = model.TABS[name]
-    if name not in runner.OWN_FIELD_AXIS:  # those maps span a range of B_x
-        alt += f" at B_x = {frame.label}"
-    st.plotly_chart(
-        charts.chart(name, frame.result, table),
-        key=f"chart.{name}",
-        config=CHART_CONFIG,
-        alt=alt,
-    )
-    if name in ("ldos_field", "ldos_fault"):
-        show_cuts(name, frame.result)
+        frame = frames[i]
     with st.container(horizontal=True):
-        # Publication figures, drawn with matplotlib only when clicked.
         st.download_button(
             "PNG",
             lambda: model.figure_bytes(frame, name, "png"),
@@ -354,8 +359,12 @@ def show_result(name: str) -> None:
             )
 
 
-def show_cuts(name: str, m) -> None:
-    """LDOS(E) for columns picked from the map, overlaid as lines."""
+def show_cuts(name: str, frames) -> None:
+    """
+    LDOS(E) for columns picked from the map, overlaid as lines; in a sweep,
+    with its own slider over the fields.
+    """
+    m = frames[0].result
     options = list(range(len(m.values)))
     labels = {i: charts.column_label(m, i).replace("<sub>", "_").replace("</sub>", "")
               for i in options}
@@ -372,8 +381,15 @@ def show_cuts(name: str, m) -> None:
         help="LDOS against energy for the chosen columns of the map.",
     )
     if chosen:
+        if len(frames) == 1:
+            fig = charts.ldos_cuts(m, chosen)
+        else:
+            fig = charts.animated(
+                [charts.ldos_cuts(f.result, chosen) for f in frames],
+                [f.label for f in frames],
+            )
         st.plotly_chart(
-            charts.ldos_cuts(m, chosen),
+            fig,
             key=f"cuts_chart.{name}",
             config=CHART_CONFIG,
             alt=f"LDOS against energy for {len(chosen)} columns of the map",

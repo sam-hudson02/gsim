@@ -316,3 +316,126 @@ BUILDERS = {
 def chart(name: str, result, table) -> go.Figure:
     """Interactive chart for a result of calculation name, table its config."""
     return BUILDERS[name](result, table)
+
+
+def animated(figs: list[go.Figure], labels: list[str], prefix: str = "B<sub>x</sub> = ") -> go.Figure:
+    """
+    One figure holding every frame of a sweep, with Plotly's own slider
+    (and play/pause) to move between them.
+
+    The slider runs in the browser, so the chart follows it while it is
+    dragged, with no round trip to the server. All frames must have the
+    same traces in the same order, as the builders above give for one
+    calculation and config. Axis ranges and heatmap colour scales are made
+    common to every frame, so frames compare by eye and nothing jumps.
+
+    Args:
+        figs: One chart per frame, from chart() or ldos_cuts().
+        labels: Slider label per frame, e.g. "43.94 T (soliton)".
+        prefix: Shown before the current label.
+    """
+    base = go.Figure(figs[0])
+    _shared_ranges(base, figs)
+    _shared_colour(base, figs)
+    base.frames = [
+        go.Frame(
+            data=fig.data,
+            name=str(i),
+            layout={"title": {"text": fig.layout.title.text}},
+        )
+        for i, fig in enumerate(figs)
+    ]
+    # Heatmaps are not tweened, so redraw; zero duration makes it instant.
+    animate = {"mode": "immediate", "frame": {"duration": 0, "redraw": True},
+               "transition": {"duration": 0}}
+    play = {**animate, "frame": {"duration": 300, "redraw": True}, "fromcurrent": True}
+    base.update_layout(
+        height=base.layout.height + 90,
+        margin={"b": 10},
+        sliders=[{
+            "active": 0,
+            "steps": [
+                {"method": "animate", "label": label, "args": [[str(i)], animate]}
+                for i, label in enumerate(labels)
+            ],
+            # Mid grey reads on light and dark themes alike.
+            "currentvalue": {"prefix": prefix, "font": {"size": 14, "color": "#8a8a8a"}},
+            # Step labels collide when there are many; the current value
+            # above the slider names the frame instead.
+            "font": {"color": "rgba(0,0,0,0)"},
+            "pad": {"t": 40, "l": 70},
+            "len": 0.92,
+            "x": 0.08,
+        }],
+        updatemenus=[{
+            "type": "buttons",
+            "direction": "left",
+            "showactive": False,
+            "x": 0,
+            "xanchor": "left",
+            "y": 0,
+            "yanchor": "top",
+            "pad": {"t": 75},
+            "buttons": [
+                {"label": "▶", "method": "animate", "args": [None, play]},
+                {"label": "❚❚", "method": "animate", "args": [[None], animate]},
+            ],
+        }],
+    )
+    return base
+
+
+def _finite(values) -> np.ndarray:
+    if values is None:
+        return np.array([])
+    arr = np.asarray(values, dtype=object).ravel()
+    out = np.array([v for v in arr if isinstance(v, (int, float, np.number))], float)
+    return out[np.isfinite(out)]
+
+
+def _shared_ranges(base: go.Figure, figs: list[go.Figure]) -> None:
+    """Fix x and y ranges to cover every frame, where a builder left them free."""
+    if any(isinstance(t, go.Heatmap) for t in base.data):
+        return  # heatmap axes come from their fixed x and y grids
+    stacked = base.layout.barmode == "stack"
+    xs, ys = [], []
+    for fig in figs:
+        if stacked:
+            total = np.sum([np.asarray(t.y, float) for t in fig.data], axis=0)
+            ys.append(np.array([0.0, total.max()]))
+        for t in fig.data:
+            xs.append(_finite(t.x))
+            if not stacked:
+                y = _finite(t.y)
+                err = getattr(t, "error_y", None)
+                if err is not None and err.array is not None and len(y):
+                    e = _finite(err.array)
+                    if len(e) == len(y):
+                        y = np.concatenate([y - e, y + e])
+                ys.append(y)
+    for axis, data in (("xaxis", xs), ("yaxis", ys)):
+        if getattr(base.layout, axis).range is not None:
+            continue
+        values = np.concatenate([d for d in data if len(d)]) if data else np.array([])
+        if not len(values):
+            continue
+        lo, hi = values.min(), values.max()
+        pad = 0.05 * (hi - lo or abs(hi) or 1.0)
+        base.layout[axis].range = [lo - pad, hi + pad]
+
+
+def _shared_colour(base: go.Figure, figs: list[go.Figure]) -> None:
+    """One colour scale for every frame's heatmap, from the largest LDOS."""
+    top = max(
+        (float(np.max(t.customdata)) for f in figs for t in f.data
+         if isinstance(t, go.Heatmap)),
+        default=None,
+    )
+    if top is None:
+        return
+    colourbar = _sqrt_colourbar(np.array([top]))
+    for fig in [base, *figs]:
+        for t in fig.data:
+            if isinstance(t, go.Heatmap):
+                t.zmax = np.sqrt(top)
+                t.colorbar = colourbar
