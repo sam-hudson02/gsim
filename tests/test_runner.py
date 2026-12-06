@@ -81,13 +81,15 @@ def test_only_rejects_unknown_name(tmp_path):
 def test_without_sweep_uses_hamiltonian_field(tmp_path, monkeypatch):
     cfg = small_config(tmp_path, "[prob_edge]", ["hamiltonian.mag=[12, 3]"])
     seen = []
-    original = runner.STEPS["prob_edge"]
+    original = runner.CALCS["prob_edge"]
 
-    def record(sim, ham, c, root, ext):
+    def record(sim, ham, c, ex, pr):
         seen.append(ham.mag.copy())
-        return original(sim, ham, c, root, ext)
+        return original.calculate(sim, ham, c, ex, pr)
 
-    monkeypatch.setitem(runner.STEPS, "prob_edge", record)
+    monkeypatch.setitem(
+        runner.CALCS, "prob_edge", runner.Calculation(record, original.plot, original.path)
+    )
     runner.run(cfg, log=lambda _: None)
     np.testing.assert_array_equal(seen, [[12.0, 3.0]])
 
@@ -109,14 +111,16 @@ def test_each_calculation_gets_a_fresh_hamiltonian(tmp_path, monkeypatch):
         """,
     )
     seen = {}
-    original = runner.STEPS["prob_edge"]
+    original = runner.CALCS["prob_edge"]
 
-    def record(sim, ham, c, root, ext):
+    def record(sim, ham, c, ex, pr):
         seen["type"] = ham.disorder_type
         seen["onsite"] = ham.onsite_disorder_array.copy()
-        return original(sim, ham, c, root, ext)
+        return original.calculate(sim, ham, c, ex, pr)
 
-    monkeypatch.setitem(runner.STEPS, "prob_edge", record)
+    monkeypatch.setitem(
+        runner.CALCS, "prob_edge", runner.Calculation(record, original.plot, original.path)
+    )
     runner.run(cfg, log=lambda _: None)
     np.random.seed(1)
     expected = np.random.uniform(-0.1, 0.1, size=4)
@@ -124,8 +128,8 @@ def test_each_calculation_gets_a_fresh_hamiltonian(tmp_path, monkeypatch):
     np.testing.assert_array_equal(seen["onsite"], expected)
 
 
-def test_steps_cover_every_calculation():
-    assert tuple(runner.STEPS) == CALCULATIONS
+def test_calcs_cover_every_calculation():
+    assert tuple(runner.CALCS) == CALCULATIONS
 
 
 @pytest.mark.parametrize(

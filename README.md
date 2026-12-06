@@ -32,8 +32,9 @@ gsim --help
 ## GUI
 
 A browser GUI for exploring one system at a time: set the stack, field and
-disorder in the sidebar, compute any plot, download it as PNG or PDF along
-with the config that made it. Configs saved from the GUI run unchanged with
+disorder in the sidebar and compute any plot. Plots are interactive (zoom,
+pan, hover readouts; the LDOS maps add line cuts), and download as the
+publication figure in PNG or PDF along with the config that made them. Configs saved from the GUI run unchanged with
 `gsim run`.
 
 ```bash

@@ -35,10 +35,10 @@ NEUTRAL = "#9a9a9a"
 REFERENCE = "#b5b5b5"
 SURFACE = "#ffffff"
 SERIES = ("#257de0", "#f47230")  # blue, orange
-SEQUENTIAL = LinearSegmentedColormap.from_list(
-    "gsim_blues",
-    ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"],
+SEQUENTIAL_COLOURS = (
+    "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e",
 )
+SEQUENTIAL = LinearSegmentedColormap.from_list("gsim_blues", list(SEQUENTIAL_COLOURS))
 
 FONT = "STIXGeneral"
 FONT_SIZE = 9

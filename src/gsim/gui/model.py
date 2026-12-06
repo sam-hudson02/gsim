@@ -1,4 +1,4 @@
-"""GUI logic that does not need Streamlit: config in, rendered figures out.
+"""GUI logic that does not need Streamlit: config in, results and figures out.
 
 Kept apart from app.py so it can be tested without a browser session.
 """
@@ -12,10 +12,9 @@ from pathlib import PurePath
 from typing import Any
 
 import numpy as np
-from matplotlib.figure import Figure
 
 from gsim import runner, utils
-from gsim.config import Config, ConfigError, build_config, make_hamiltonian
+from gsim.config import Config, ConfigError, build_config, make_hamiltonian, parse_config
 
 # Calculations the GUI offers, in tab order, with their tab titles.
 TABS = {
@@ -68,25 +67,20 @@ THRESHOLD_LABELS = {
 }
 
 
-@dataclass(frozen=True)
-class Rendered:
-    """
-    A finished plot as the PNG the page shows. The PDF is made on demand
-    (render_pdf), since rendering it costs as much again as the PNG.
-    """
-
-    png: bytes
-    stem: str  # file name without extension, from the CLI's naming scheme
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Frame:
-    """One B_x value of a computed run: the field, its label, the plot."""
+    """
+    One B_x value of a computed run: the field, its label, the result
+    object the calculation returned, and the single-field config that made
+    it. The page draws an interactive chart from the result; the
+    publication figure (PNG, PDF) is drawn from it only when downloaded.
+    """
 
     bx: float
     label: str  # e.g. "43.94 T" or "113.33 T (soliton)"
-    rendered: Rendered
-    toml: str  # the single-field config that made it
+    result: Any
+    toml: str
+    stem: str  # file name without extension, from the CLI's naming scheme
 
 
 def defaults() -> Config:
@@ -270,12 +264,12 @@ def frame_config(cfg: Config, bx: float) -> Config:
     return out
 
 
-def frames_zip(frames: Iterable[Frame], config_toml: str) -> bytes:
-    """Every frame as PNG, plus the config that made them, zipped."""
+def frames_zip(frames: Iterable[Frame], name: str, config_toml: str, dpi: int = 200) -> bytes:
+    """Every frame's publication figure as PNG, plus the config, zipped."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for frame in frames:
-            z.writestr(f"{frame.rendered.stem}.png", frame.rendered.png)
+            z.writestr(f"{frame.stem}.png", figure_bytes(frame, name, "png", dpi))
         z.writestr("config.toml", config_toml)
     return buf.getvalue()
 
@@ -298,24 +292,22 @@ def thresholds(cfg: Config) -> dict[str, float | None]:
     return out
 
 
-def render(
-    cfg: Config, name: str, dpi: int = 200, executor=None, progress=None
-) -> Rendered:
+def calculate(cfg: Config, name: str, executor=None, progress=None) -> Any:
     """
-    Compute one calculation at hamiltonian.mag and render it as PNG.
-    executor and progress go to runner.compute (LDOS maps only).
+    Run one calculation at hamiltonian.mag and return its result.
+    executor and progress go to runner.calculate (LDOS maps only).
     """
-    fig, path = runner.compute(cfg, name, executor=executor, progress=progress)
-    return Rendered(png=_to_bytes(fig, "png", dpi), stem=PurePath(path).stem)
+    return runner.calculate(cfg, name, executor=executor, progress=progress)
 
 
-def render_pdf(cfg: Config, name: str, dpi: int = 200) -> bytes:
-    """Compute one calculation at hamiltonian.mag and render it as PDF."""
-    fig, _ = runner.compute(cfg, name)
-    return _to_bytes(fig, "pdf", dpi)
+def make_frame(bx: float, label: str, result: Any, toml: str, name: str) -> Frame:
+    stem = PurePath(runner.output_path(parse_config(toml), name, result)).stem
+    return Frame(bx, label, result, toml, stem)
 
 
-def _to_bytes(fig: Figure, fmt: str, dpi: int) -> bytes:
+def figure_bytes(frame: Frame, name: str, fmt: str, dpi: int = 200) -> bytes:
+    """The publication (matplotlib) figure of a frame, as png or pdf bytes."""
+    fig = runner.figure(parse_config(frame.toml), name, frame.result)
     buf = io.BytesIO()
     fig.savefig(buf, format=fmt, dpi=dpi)
     return buf.getvalue()
